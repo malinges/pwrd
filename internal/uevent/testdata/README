@@ -1,0 +1,5 @@
+Kernel uevent datagrams in the format the kernel sends on
+NETLINK_KOBJECT_UEVENT group 1. adp0-change.bin and ucsi-online.bin are
+built from this laptop's power_supply uevent environments
+(/sys/class/power_supply/*/uevent); libudev.bin is the start of a udev
+rebroadcast, which pwrd must ignore.

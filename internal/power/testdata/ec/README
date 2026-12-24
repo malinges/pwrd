@@ -1,0 +1,4 @@
+256-byte EC images in the layout of /sys/kernel/debug/ec/ec0/io, derived from
+EC dumps of a Legion Pro 5 16ADR10 (83LT) with each power source. Only the
+bytes pwrd reads are kept (0x3E APTS/PDTT, 0x50 adapter watts, 0xA3
+ADPT/ADPI/ACMO, 0xBA DGDF); every other byte is zeroed.

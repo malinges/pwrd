@@ -59,9 +59,11 @@
     - *Why:* it's the only path that provides every field we need (type, wattage, dGPU level). It's in-tree, built for the running kernel, read-only by default (`write_support=N`), and goes through the kernel EC driver's serialization.
     - `acpi_call` was rejected: it's an arbitrary-ACPI-method interface, its single `/proc` result buffer races between callers, and it returns neither the wattage nor `DGDF`.
     - A kernel patch that exposes this in `lenovo-wmi-other` or `ideapad_laptop` is the long-term target. It only means swapping this adapter.
+  - **Decode:** `ADPT` and `ACMO` together mean the slim tip; `ADPT` without `ACMO` means USB-C, whatever `ADPI` says. *Why:* only `ACMO` unlocks the full modes, so any other accepted adapter (including the unexplained `ADPI`=2) is restricted, the safe reading.
   - **Guards:** the EC read is used only if both hold, otherwise pwrd falls back:
     - the DMI product matches the decoded model;
     - the SHA-256 of `/sys/firmware/acpi/tables/DSDT` matches the decoded table, so a BIOS update can't silently move the offsets.
+    - The result is cached once both files were read, since neither changes while the system runs. An unreadable DSDT isn't cached and is retried.
   - pwrd opens the EC file `O_RDONLY`. *Why:* reads don't depend on `ec_sys`'s `write_support` setting, so it isn't a guard.
   - **Loading `ec_sys`:** `pwrd.service` has `Wants=` and `After=modprobe@ec_sys.service`. pwrd never loads modules itself (`ProtectKernelModules=yes`).
     - *Why:* the dependency belongs to the unit, not the system. The module is loaded only when pwrd runs, and `modprobe@` exists for exactly this case (an API in debugfs that plain access can't autoload).
@@ -69,7 +71,7 @@
   - **Availability is re-checked on every resync,** level-triggered. If `ec_sys` is unloaded at runtime, the next read fails, pwrd switches to fallback and logs it. If it comes back, pwrd returns to the EC on the next resync.
   - **`PowerSourceDetectionReason`** gives the specific cause: `ok`, `module-not-loaded`, `debugfs-unavailable`, `lockdown`, `dmi-mismatch`, `dsdt-changed` or `read-error`. *Why:* each one has a different fix.
   - **Fallback when the EC read is unavailable** (ec_sys missing, lockdown, guard mismatch):
-    - ADP0 offline means battery;
+    - ADP0 offline means battery, or a refused USB-C charger when a ucsi port is online (the 60 W measurement: PD negotiated, ADP0 stayed offline);
     - ADP0 online with no ucsi port online means the slim tip;
     - ADP0 online with a ucsi port online means USB-C, even though it could be both chargers.
     - *Why:* USB-C only is the common case behind that reading. Getting "both" wrong only costs performance until USB-C is unplugged, whereas the opposite guess would advertise modes the firmware won't honour in the common case.
@@ -167,7 +169,8 @@
   4. **fsync the directory.**
   - *Why the directory fsync:* the rename is a change to the directory. Without it, a crash right after a write can bring back the old file, even though the API already reported success. The write is still atomic either way; only durability is at stake.
   - An error at any step fails the API call. Stale temp files are removed at startup.
-  - It's one small helper in `internal/`, tested with fault injection.
+  - It's one small helper in `internal/store`, tested with fault injection at every step and a kill -9 loop.
+- **An invalid config file stops the daemon at startup** with the validation error. *Why:* like sshd or nginx, running with settings other than the ones written would be silent misbehaviour; `pwrctl config edit` validates before saving, so this only happens after a hand edit. A corrupt **state** file is logged and replaced, since it only holds what pwrd re-learns.
 
 ## Logging
 - `log/slog`, with `github.com/systemd/slog-journal` when `JOURNAL_STREAM` is set and a text handler otherwise. Structured fields cover drift, rejected writes, holds, edges and config revisions. *Why:* native journal priorities, and fields you can query with `journalctl`.
