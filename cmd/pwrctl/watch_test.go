@@ -76,7 +76,7 @@ func TestWatchNotRunning(t *testing.T) {
 	}
 }
 
-// A read in progress is cancelled with watch, and a closed signal channel
+// A read in progress is cancelled with watch and not reported, and a closed signal channel
 // ends it with an error.
 func TestWatchEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -88,7 +88,9 @@ func TestWatchEnds(t *testing.T) {
 			return nil, ctx.Err()
 		}
 		done := make(chan error)
-		go func() { done <- watch(ctx, nil, read, func(map[string]dbus.Variant, error) {}) }()
+		go func() {
+			done <- watch(ctx, nil, read, func(_ map[string]dbus.Variant, err error) { t.Errorf("cancelled read reported: %v", err) })
+		}()
 		<-reading
 		cancel()
 		if err := <-done; err != nil {

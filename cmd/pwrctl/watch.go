@@ -49,6 +49,9 @@ func noOwner(err error) bool {
 func watch(ctx context.Context, signals <-chan *dbus.Signal, read func(context.Context) (map[string]dbus.Variant, error), update func(map[string]dbus.Variant, error)) error {
 	refresh := func() {
 		props, err := read(ctx)
+		if ctx.Err() != nil {
+			return // stopping, so a failed read isn't news
+		}
 		switch {
 		case noOwner(err):
 			err = errNotRunning
