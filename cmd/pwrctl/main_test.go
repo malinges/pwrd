@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/bus"
+	"github.com/malinges/pwrd/internal/bus/bustest"
+	"github.com/malinges/pwrd/internal/core"
+	"github.com/malinges/pwrd/internal/engine/enginetest"
+)
+
+func setup(t *testing.T, stdin string) (*client, *enginetest.Rig, *strings.Builder) {
+	t.Helper()
+	addr := bustest.Start(t)
+	bustest.StartPolkit(t, addr)
+	rig := enginetest.New(t, core.Balanced, core.SlimTip, core.Memory{})
+	rig.Start()
+	server := bustest.Connect(t, addr)
+	if _, err := api.Export(server, rig.Engine, bus.Polkit{Conn: server}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.RequestName(api.Name, dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	c := &client{obj: bustest.Connect(t, addr).Object(api.Name, api.Path),
+		stdin: bufio.NewReader(strings.NewReader(stdin)), stdout: &out, stderr: &out}
+	return c, rig, &out
+}
+
+func TestSetAndStatus(t *testing.T) {
+	c, rig, out := setup(t, "")
+	if err := c.run([]string{"set", "custom"}); err != nil {
+		t.Fatal(err)
+	}
+	if rig.Profile.Get() != core.Custom {
+		t.Errorf("profile = %s", rig.Profile.Get())
+	}
+	if err := c.run([]string{"override", "boost=off", "epp=performance"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run([]string{"status"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"profile:   custom (selected custom)", "source:    slim-tip (detected by ec)",
+		"cpu:       governor=performance epp=performance boost=false", "override:  epp=performance boost=false (active)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out)
+		}
+	}
+	if err := c.run([]string{"override", "clear"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.run([]string{"set", "turbo"}); err == nil {
+		t.Error("set turbo succeeded")
+	}
+	for _, args := range [][]string{nil, {"set"}, {"frobnicate"}, {"config"}} {
+		if err := c.run(args); !errors.Is(err, errUsage) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if _, err := parseOverride([]string{"boost=maybe"}); err == nil {
+		t.Error("boost=maybe accepted")
+	}
+	if _, err := parseOverride([]string{"epp"}); err == nil {
+		t.Error("missing = accepted")
+	}
+}
+
+func TestConfigEdit(t *testing.T) {
+	c, rig, out := setup(t, "y\n")
+	edits := []string{"version = 1\nbogus = 1\n", "# mine\nversion = 1\nbattery_aware = false\n"}
+	c.editor = func(path string) error {
+		next := edits[0]
+		edits = edits[1:]
+		return os.WriteFile(path, []byte(next), 0o600)
+	}
+	if err := c.run([]string{"config", "edit"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out.String(), "bogus") || !strings.Contains(out.String(), "Edit again?") {
+		t.Errorf("invalid config not reported:\n%s", out)
+	}
+	_, configs := rig.Store.Saved()
+	if len(configs) != 1 || string(configs[0]) != "# mine\nversion = 1\nbattery_aware = false\n" {
+		t.Errorf("saved %q", configs)
+	}
+	out.Reset()
+	if err := c.run([]string{"config", "show"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
+		t.Errorf("show = %q, %v", out, err)
+	}
+}
+
+func TestConfigEditDeclined(t *testing.T) {
+	c, rig, _ := setup(t, "n\n")
+	c.editor = func(path string) error { return os.WriteFile(path, []byte("version = 9\n"), 0o600) }
+	err := c.run([]string{"config", "edit"})
+	if err == nil || !strings.Contains(err.Error(), "your edit is in") {
+		t.Errorf("err = %v", err)
+	}
+	if _, configs := rig.Store.Saved(); len(configs) != 0 {
+		t.Error("saved")
+	}
+}
+
+func TestConfigEditStale(t *testing.T) {
+	c, rig, _ := setup(t, "")
+	c.editor = func(path string) error {
+		// Someone else replaces the config while we edit.
+		st := rig.Status()
+		if _, err := rig.Engine.ReplaceConfig(context.Background(), []byte("version = 1\n"), st.Revision); err != nil {
+			return err
+		}
+		return os.WriteFile(path, []byte("version = 1\nremember_per_source = false\n"), 0o600)
+	}
+	err := c.run([]string{"config", "edit"})
+	var de dbus.Error
+	if !errors.As(err, &de) || de.Name != api.ErrStaleRevision {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestConfigEditUnchanged(t *testing.T) {
+	c, rig, out := setup(t, "")
+	c.editor = func(string) error { return nil }
+	if err := c.run([]string{"config", "edit"}); err != nil || !strings.Contains(out.String(), "no changes") {
+		t.Errorf("%v %s", err, out)
+	}
+	if _, configs := rig.Store.Saved(); len(configs) != 0 {
+		t.Error("saved")
+	}
+}
