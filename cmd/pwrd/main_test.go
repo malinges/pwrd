@@ -80,6 +80,11 @@ func TestDaemon(t *testing.T) {
 	dir := t.TempDir()
 	opts := options{root: root, config: filepath.Join(dir, "pwrd.toml"), state: filepath.Join(dir, "state.toml")}
 	shipped := installShipped(t, opts.config)
+	// A corrupt state file doesn't stop pwrd; the next save replaces it.
+	if err := os.WriteFile(opts.state, []byte("corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder // read once run has returned
 
 	// A client that reacts to pwrd's name appearing must find its objects.
 	client := bustest.Connect(t, addr)
@@ -91,7 +96,7 @@ func TestDaemon(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), opts) }()
+	go func() { done <- run(ctx, slog.New(slog.NewTextHandler(&log, nil)), opts) }()
 
 	select {
 	case <-appeared:
@@ -157,6 +162,9 @@ func TestDaemon(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("run: %v", err)
+	}
+	if !strings.Contains(log.String(), "state file unreadable") {
+		t.Errorf("corrupt state file not logged:\n%s", &log)
 	}
 	if text, err := os.ReadFile(opts.config); err != nil || string(text) != string(shipped) {
 		t.Errorf("config file changed: %v\n%s", err, text)

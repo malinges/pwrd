@@ -63,6 +63,11 @@ power_supply, which can't tell USB-C alone from USB-C with the slim-tip
 charger.
 .B pwrctl status
 shows which method is used, and why.
+.SH EXIT STATUS
+0 when stopped, 78 on a missing or invalid configuration file, 1 on any other
+failure.
+.B pwrd.service
+restarts pwrd after a failure, except on 78: fix the file, then restart it.
 .SH FILES
 .TP
 .I /etc/pwrd/pwrd.toml

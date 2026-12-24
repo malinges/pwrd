@@ -198,7 +198,7 @@ func overrideText(props map[string]dbus.Variant) (string, bool) {
 	}
 	state := "active"
 	if !prop[bool](props, "OverrideActive") {
-		state = "suspended by a hold"
+		state = "suspended"
 	}
 	return fmt.Sprintf("%s (%s)", formatSettings(o), state), true
 }

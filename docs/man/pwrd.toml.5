@@ -112,7 +112,8 @@ or
 .B """max"""
 (cpuinfo_max_freq) or a cap in kHz, such as
 .BR 4500000 .
-A cap above the hardware maximum is the maximum.
+A cap above the hardware maximum is the maximum; one below the minimum
+frequency is that minimum.
 .SH INHERITANCE
 Each setting of a profile on a power source comes from the first table that
 sets it. The closer source wins, and for the same source the profile's own

@@ -10,7 +10,9 @@ After=graphical-session.target
 
 [Service]
 ExecStart=/usr/bin/pwrctl notify
+# 5 s apart, restarts never reach systemd's start limit.
 Restart=on-failure
+RestartSec=5s
 
 [Install]
 WantedBy=graphical-session.target

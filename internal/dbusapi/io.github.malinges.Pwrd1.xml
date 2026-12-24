@@ -84,7 +84,8 @@
     <property type="s" name="CpuNotManaged" access="read"/>
     <!-- The override as set, empty when there is none. -->
     <property type="a{sv}" name="Override" access="read"/>
-    <!-- False while a hold suspends the override, or when there is none. -->
+    <!-- False while a hold suspends the override, while the selected profile isn't written yet, or when there is
+         no override. -->
     <property type="b" name="OverrideActive" access="read"/>
     <!-- Holds taken through the ppd API: Profile (platform name), Reason, ApplicationId. -->
     <property type="aa{sv}" name="Holds" access="read"/>

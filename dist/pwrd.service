@@ -28,7 +28,8 @@ ProtectSystem=strict
 ReadWritePaths=/etc/pwrd
 ReadWritePaths=/sys/devices/system/cpu/cpufreq
 ReadOnlyPaths=/sys/devices/system/cpu/cpufreq/boost
-ReadWritePaths=/sys/class/platform-profile/platform-profile-0/profile
+# Missing until its driver loads: ignored, so pwrd starts and says so itself.
+ReadWritePaths=-/sys/class/platform-profile/platform-profile-0/profile
 ProtectKernelTunables=yes
 ProtectHome=yes
 PrivateTmp=yes
