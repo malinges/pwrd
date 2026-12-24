@@ -154,7 +154,8 @@
     3. external changes show up instantly, with no 2 s delay;
     4. Fn+Q releases holds (ppd keeps them dormant);
     5. `PropertiesChanged` carries `Actions` with its declared type, where ppd sends a value of the wrong type;
-    6. a call on an unknown interface fails with `UnknownInterface`, where GDBus answers `UnknownMethod`.
+    6. a call on an unknown interface fails with `UnknownInterface`, where GDBus answers `UnknownMethod`;
+    7. the last profile is remembered per power source, where ppd saves a single one.
   - The full contract, with each rule's ppd source line and test, is `docs/ppd-compat.md`. In short: `ActiveProfile` is the ppd name of the *running* profile, so it is always in `Profiles`; `Version` is `0.30`, the API version cloned; `Profiles` entries report `Driver` = `multiple`, as ppd does with a CPU and a platform driver.
   - `Actions` and `ActionsInfo` are empty, and `SetActionEnabled` fails as "unknown action". That's ppd's own behaviour when no actions exist, so it isn't a deviation.
 - **Startup and single instance:**
