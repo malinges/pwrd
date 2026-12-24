@@ -162,24 +162,39 @@ func (p *Properties[S]) Set(sender dbus.Sender, iface, name string, v dbus.Varia
 	return prop.Set(sender, v)
 }
 
-// Changed returns the values in after that differ from before; before may be nil.
-func Changed(before, after map[string]any) map[string]dbus.Variant {
-	out := map[string]dbus.Variant{}
-	for name, v := range after {
-		old, ok := before[name]
-		if !ok || !reflect.DeepEqual(old, v) {
-			out[name] = dbus.MakeVariant(v)
-		}
-	}
-	return out
+// Emitter sends PropertiesChanged for one interface, each signal carrying
+// the values that differ from those last sent: a change whose signal failed
+// is in the next one. It is not safe for concurrent use.
+type Emitter struct {
+	send func(changed map[string]dbus.Variant) error
+	sent map[string]any
 }
 
-// EmitChanged sends PropertiesChanged for iface at path if anything changed.
-func EmitChanged(conn *dbus.Conn, path dbus.ObjectPath, iface string, changed map[string]dbus.Variant) error {
+// NewEmitter returns an Emitter for iface at path, whose clients have seen
+// values.
+func NewEmitter(conn *dbus.Conn, path dbus.ObjectPath, iface string, values map[string]any) *Emitter {
+	send := func(changed map[string]dbus.Variant) error {
+		return conn.Emit(path, "org.freedesktop.DBus.Properties.PropertiesChanged", iface, changed, []string{})
+	}
+	return &Emitter{send: send, sent: values}
+}
+
+// Emit sends what differs in values, if anything.
+func (e *Emitter) Emit(values map[string]any) error {
+	changed := map[string]dbus.Variant{}
+	for name, v := range values {
+		if old, ok := e.sent[name]; !ok || !reflect.DeepEqual(old, v) {
+			changed[name] = dbus.MakeVariant(v)
+		}
+	}
 	if len(changed) == 0 {
 		return nil
 	}
-	return conn.Emit(path, "org.freedesktop.DBus.Properties.PropertiesChanged", iface, changed, []string{})
+	if err := e.send(changed); err != nil {
+		return err
+	}
+	e.sent = values
+	return nil
 }
 
 // EmitTo sends a signal to one destination only, as GDBus does for ppd's

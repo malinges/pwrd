@@ -82,19 +82,15 @@ func Export(conn *dbus.Conn, eng Engine, auth bus.Authorizer, log *slog.Logger) 
 // Run emits PropertiesChanged as the engine's status changes, until ctx is done.
 func (a *API) Run(ctx context.Context, feed *engine.Feed) error {
 	st, _ := feed.Take()
-	last := a.props.Values(st)
+	emitter := bus.NewEmitter(a.conn, Path, Iface, a.props.Values(st))
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-feed.C():
 			st, _ := feed.Take()
-			now := a.props.Values(st)
-			// A change not sent stays in the next one.
-			if err := bus.EmitChanged(a.conn, Path, Iface, bus.Changed(last, now)); err != nil {
+			if err := emitter.Emit(a.props.Values(st)); err != nil {
 				a.log.Warn("PropertiesChanged not sent", "err", err)
-			} else {
-				last = now
 			}
 		}
 	}

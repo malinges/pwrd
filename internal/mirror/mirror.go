@@ -59,8 +59,8 @@ type object struct {
 	iface  string
 	modern bool
 	props  bus.Interface[engine.Status]
-	// last holds the values last emitted, owned by Run.
-	last map[string]any
+	// emitter is owned by Run.
+	emitter *bus.Emitter
 }
 
 // Export exports both objects on conn; it does not request the bus names.
@@ -102,7 +102,7 @@ func (m *Mirror) Run(ctx context.Context, feed *engine.Feed) error {
 
 	st, _ := feed.Take()
 	for _, o := range m.objects {
-		o.last = o.props.Values(st)
+		o.emitter = bus.NewEmitter(m.conn, o.path, o.iface, o.props.Values(st))
 	}
 	for {
 		select {
@@ -117,12 +117,8 @@ func (m *Mirror) Run(ctx context.Context, feed *engine.Feed) error {
 			st, released := feed.Take()
 			m.released(released)
 			for _, o := range m.objects {
-				now := o.props.Values(st)
-				// A change not sent stays in the next one.
-				if err := bus.EmitChanged(m.conn, o.path, o.iface, bus.Changed(o.last, now)); err != nil {
+				if err := o.emitter.Emit(o.props.Values(st)); err != nil {
 					m.log.Warn("PropertiesChanged not sent", "path", o.path, "err", err)
-				} else {
-					o.last = now
 				}
 			}
 		}
