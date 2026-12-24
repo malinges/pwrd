@@ -21,12 +21,14 @@ when they are missing.
 
 ## Use
 
-    pwrctl status
+    pwrctl
     pwrctl set performance
     pwrctl override epp=balance_power boost=off
     pwrctl config edit
+    pwrctl config resolve
 
-The configuration format is documented in [docs/examples/pwrd.toml](docs/examples/pwrd.toml).
+The package installs [dist/pwrd.toml](dist/pwrd.toml) as `/etc/pwrd/pwrd.toml`;
+its format is documented in `pwrd.toml(5)` ([docs/man/pwrd.toml.5](docs/man/pwrd.toml.5)).
 
 ## License
 

@@ -7,9 +7,9 @@ pwrd.toml \- pwrd configuration
 .SH DESCRIPTION
 .B pwrd
 maps the platform profile the firmware runs, and the power source, to CPU
-settings. This file holds that mapping. It is optional: without it, pwrd uses
-built-in defaults that match power-profiles-daemon's amd_pstate mapping, with
-no frequency cap.
+settings. This file holds that mapping, and pwrd refuses to start without it.
+As installed, it matches power-profiles-daemon's amd_pstate mapping, with no
+frequency cap.
 .PP
 Change it with
 .BR "pwrctl config edit" ,
@@ -20,23 +20,26 @@ rewrites the file in canonical form, without comments, when a setting is
 changed through D-Bus (for example
 .BR "powerprofilesctl configure-battery-aware" ).
 .PP
-The file is TOML. Unknown keys are errors.
+The file is TOML. Every top-level key and
+.B [profiles.default]
+are required. Unknown keys are errors.
 .SH TOP-LEVEL KEYS
 .TP
-.BR version " (integer, required)"
+.BR version " (integer)"
 The format version. Only
 .B 1
 is supported.
 .TP
-.BR battery_aware " (boolean, default true)"
+.BR battery_aware " (boolean)"
 When false, CPU settings ignore the power source: every power source
 sub-table is skipped, and each profile resolves from
-.BI [profiles. profile ]\fR,\fP
+.BI [profiles. profile ]
+and
 .B [profiles.default]
-and the built-in defaults alone. The firmware's restriction of modes on
+alone. The firmware's restriction of modes on
 battery and USB-C still applies.
 .TP
-.BR remember_profile " (boolean, default true)"
+.BR remember_profile " (boolean)"
 Remember the profile last chosen manually on each power source, and switch
 back to it when that source returns. Battery and a USB-C charger the firmware
 refuses share one memory, since the firmware runs them alike. A source only
@@ -57,7 +60,8 @@ or
 .BR custom .
 .TP
 .B [profiles.default]
-for every profile.
+for every profile. It must set all five settings, so that every profile on
+every power source has them all.
 .TP
 .BI [profiles. profile . source "], [profiles.default." source ]
 for one power source:
@@ -74,8 +78,8 @@ for one power source:
 or
 .BR slim-tip ).
 .PP
-Every table is partial: it sets any of the keys below, and the others are
-inherited. A table with no keys has no effect.
+Every other table is partial: it sets any of the keys below, and the others
+are inherited. A table with no keys has no effect.
 .SH SETTINGS
 .TP
 .B governor
@@ -131,10 +135,9 @@ and
 .B slim-tip
 inherit from
 .BR charger .
-A setting no table sets comes from the built-in defaults, which follow the
-same order. Anything in this file beats anything built in: a lone
-.B [profiles.default]
-applies to every profile on every source.
+Every order ends with
+.BR default ,
+which sets everything.
 .PP
 .B "pwrctl config resolve"
 prints the settings of each profile on each power source, and where each one
@@ -146,12 +149,13 @@ must each profile without a power source (what
 uses), whatever
 .B battery_aware
 is set to. The error names the combinations and the tables the clashing
-settings came from: for example
+settings came from: for example, as installed,
 .B epp = """power"""
 in
-.B [profiles.default]
-clashes with the built-in performance governor of performance, max-power and
-custom.
+.B [profiles.default.charger]
+clashes with the performance governor that performance, max-power and custom
+inherit from
+.BR [profiles.default] .
 .PP
 On battery and USB-C the firmware only runs low-power and balanced, so
 tables such as
@@ -164,8 +168,9 @@ is valid, since the slim-tip charger runs custom.
 .B [profiles.default.\c
 .IB source ]
 tables are always valid.
-.SH DEFAULTS
-The built-in defaults match power-profiles-daemon's amd_pstate mapping:
+.SH AS INSTALLED
+The tables of the installed file, which match power-profiles-daemon's
+amd_pstate mapping:
 .PP
 .EX
 [profiles.default]   # shared by performance, max-power and custom
@@ -189,21 +194,20 @@ epp = "balance_performance"
 epp = "balance_power"
 .EE
 .SH EXAMPLE
-The defaults, with the CPU capped at 4.5 GHz in balanced, and no boost on
-battery in any profile:
+To cap the CPU at 4.5 GHz in balanced and turn boost off on battery in every
+profile, add a
+.B max_freq
+to the installed balanced table, and a new table:
 .PP
 .EX
-version = 1
-
 [profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
 max_freq = 4500000
 
 [profiles.default.battery]
 boost = false
 .EE
-.PP
-An annotated example is in
-.IR /usr/share/doc/pwrd/pwrd.toml.example .
 .SH FILES
 .TP
 .I /etc/pwrd/pwrd.toml
