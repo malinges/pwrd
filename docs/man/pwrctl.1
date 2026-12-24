@@ -95,11 +95,21 @@ temporary file. The same happens if the file itself was edited by hand since
 pwrd started: restart pwrd to load that edit first.
 .TP
 .B notify
-Run until stopped, showing a desktop notification each time the firmware
-refuses a charger as too weak, and once at start if one is already refused.
-It follows pwrd's
-.B ChargerRefused
-property through its change signals and reads it again when pwrd restarts.
+Run until stopped, showing a desktop notification when one of these starts
+to hold, or at start if it already does:
+.RS
+.IP \(bu 2
+the firmware refuses a charger as too weak;
+.IP \(bu 2
+charger detection on the supported laptop falls back to sysfs, for example
+after a BIOS update, and can no longer tell USB-C alone from USB-C with the
+slim-tip charger. On other models sysfs is the normal mode, which is not
+reported.
+.RE
+.IP
+It follows pwrd's properties through their change signals and reads them again
+when pwrd restarts, so a condition is reported once, not again after a
+restart. Each kind of notification replaces its previous one.
 The
 .B pwrd-notify
 user service runs it:

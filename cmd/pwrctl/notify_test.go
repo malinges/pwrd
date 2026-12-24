@@ -4,81 +4,134 @@ package main
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
-	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
+	"github.com/malinges/pwrd/internal/engine"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
 )
 
-func propertiesChanged(iface string, refused bool) *dbus.Signal {
-	return &dbus.Signal{Name: "org.freedesktop.DBus.Properties.PropertiesChanged",
-		Body: []any{iface, map[string]dbus.Variant{"ChargerRefused": dbus.MakeVariant(refused)}, []string{}}}
+func props(refused bool, detection, reason string) map[string]dbus.Variant {
+	return map[string]dbus.Variant{
+		"ChargerRefused":             dbus.MakeVariant(refused),
+		"PowerSourceDetection":       dbus.MakeVariant(detection),
+		"PowerSourceDetectionReason": dbus.MakeVariant(reason),
+	}
 }
 
-// startWatch runs watchRefused on signals and returns a channel that
-// receives one value per notification shown.
-func startWatch(t *testing.T, c *client, signals <-chan *dbus.Signal) <-chan struct{} {
+// A notification appears when a condition starts to hold or its message
+// changes, never again while it stays the same.
+func TestAlerts(t *testing.T) {
+	refused, degraded := "Charger refused", "Charger detection degraded"
+	steps := []struct {
+		name  string
+		props map[string]dbus.Variant
+		want  []string // summaries shown
+	}{
+		{"start fine", props(false, "ec", "ok"), nil},
+		{"refused", props(true, "ec", "ok"), []string{refused}},
+		{"still refused", props(true, "ec", "ok"), nil},
+		{"BIOS changed", props(true, "fallback", "dsdt-changed"), []string{degraded}},
+		{"another reason", props(true, "fallback", "module-not-loaded"), []string{degraded}},
+		{"unplugged", props(false, "fallback", "module-not-loaded"), nil},
+		{"refused again", props(true, "fallback", "module-not-loaded"), []string{refused}},
+		{"EC back", props(false, "ec", "ok"), nil},
+		{"other model", props(false, "fallback", "dmi-mismatch"), nil},
+		{"degraded again", props(false, "fallback", "read-error"), []string{degraded}},
+	}
+	var state alertState
+	for _, step := range steps {
+		var notes []note
+		notes, state = state.update(step.props)
+		var got []string
+		for _, n := range notes {
+			got = append(got, n.Summary)
+		}
+		if !slices.Equal(got, step.want) {
+			t.Errorf("%s: shown %v, want %v", step.name, got, step.want)
+		}
+	}
+}
+
+func TestDegradedMessages(t *testing.T) {
+	for _, reason := range []string{"dsdt-changed", "module-not-loaded", "debugfs-unavailable", "lockdown", "read-error", "from-the-future"} {
+		n, on := detectionDegraded(props(false, "fallback", reason))
+		if !on || n.Body == "" || n.Icon == "" {
+			t.Errorf("%s: %+v, %v", reason, n, on)
+		}
+	}
+}
+
+func propertiesChanged(iface string, changed map[string]dbus.Variant) *dbus.Signal {
+	return &dbus.Signal{Name: "org.freedesktop.DBus.Properties.PropertiesChanged",
+		Body: []any{iface, changed, []string{}}}
+}
+
+// startWatch runs watch on signals and returns a channel that receives the
+// summary of each notification shown.
+func startWatch(t *testing.T, c *client, signals <-chan *dbus.Signal) <-chan string {
 	t.Helper()
-	shown := make(chan struct{}, 10)
+	shown := make(chan string, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.watchRefused(ctx, signals, func() error { shown <- struct{}{}; return nil }) }()
+	go func() { done <- c.watch(ctx, signals, func(n note) error { shown <- n.Summary; return nil }) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
-			t.Errorf("watchRefused: %v", err)
+			t.Errorf("watch: %v", err)
 		}
 	})
 	return shown
 }
 
-func expectShown(t *testing.T, shown <-chan struct{}, want int) {
+func expectShown(t *testing.T, shown <-chan string, want ...string) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
-	for range want {
+	for _, w := range want {
 		select {
-		case <-shown:
+		case got := <-shown:
+			if got != w {
+				t.Fatalf("shown %q, want %q", got, w)
+			}
 		case <-deadline:
-			t.Fatalf("fewer than %d notifications", want)
+			t.Fatalf("%q not shown", w)
 		}
 	}
 	select {
-	case <-shown:
-		t.Fatalf("more than %d notifications", want)
+	case got := <-shown:
+		t.Fatalf("unexpected notification %q", got)
 	case <-time.After(50 * time.Millisecond):
 	}
 }
 
-// One notification per false-to-true edge; a pwrd restart re-reads the
-// property without notifying again for the same refusal.
-func TestWatchRefusedEdges(t *testing.T) {
+// Changes merge into the properties read at start; other interfaces are
+// ignored; a pwrd restart re-reads them without notifying again.
+func TestWatchSignals(t *testing.T) {
 	c, _, _ := setup(t, "")
 	signals := make(chan *dbus.Signal)
 	shown := startWatch(t, c, signals)
-	expectShown(t, shown, 0) // pwrd reports false at startup
+	expectShown(t, shown) // pwrd reports nothing wrong at start
 
-	signals <- propertiesChanged(api.Iface, true)
-	expectShown(t, shown, 1)
-	signals <- propertiesChanged(api.Iface, true)
-	signals <- propertiesChanged("org.example.Other", false)
-	signals <- propertiesChanged("org.example.Other", true)
-	expectShown(t, shown, 0)
-	signals <- propertiesChanged(api.Iface, false)
-	signals <- propertiesChanged(api.Iface, true)
-	expectShown(t, shown, 1)
+	refused := map[string]dbus.Variant{"ChargerRefused": dbus.MakeVariant(true)}
+	signals <- propertiesChanged(api.Iface, refused)
+	expectShown(t, shown, "Charger refused")
+	signals <- propertiesChanged(api.Iface, refused)
+	signals <- propertiesChanged("org.example.Other", map[string]dbus.Variant{"ChargerRefused": dbus.MakeVariant(false)})
+	signals <- propertiesChanged(api.Iface, map[string]dbus.Variant{"AdapterWatts": dbus.MakeVariant(uint32(0))})
+	expectShown(t, shown)
 
-	// pwrd restarted: the read (false, from the rig) resets the edge.
+	// pwrd restarted: the read (not refused, from the rig) resets the alert.
 	signals <- &dbus.Signal{Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{api.Name, "", ":1.99"}}
-	signals <- propertiesChanged(api.Iface, true)
-	expectShown(t, shown, 1)
+	signals <- propertiesChanged(api.Iface, refused)
+	expectShown(t, shown, "Charger refused")
 }
 
-// End to end over the bus: a refused charger, once debounced, reaches the
+// End to end over the bus: once debounced, a refused charger reaches the
 // notifier through PropertiesChanged.
 func TestNotifyOnRefusal(t *testing.T) {
 	c, rig, _ := setup(t, "")
@@ -90,34 +143,18 @@ func TestNotifyOnRefusal(t *testing.T) {
 	refused := enginetest.EC(core.Battery)
 	refused.ChargerRefused = true
 	rig.Power.Set(refused)
-	expectShown(t, shown, 1)
+	expectShown(t, shown, "Charger refused")
 }
 
-// notifications is a mock notification service recording replaced ids.
-type notifications struct{ replaces chan uint32 }
-
-func (n notifications) Notify(_ string, replaces uint32, _, _, _ string, _ []string, _ map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
-	n.replaces <- replaces
-	return 7, nil
-}
-
-func TestDesktopNotifierReplaces(t *testing.T) {
-	addr := bustest.Start(t)
-	service := bustest.Connect(t, addr)
-	mock := notifications{make(chan uint32, 2)}
-	if err := service.Export(mock, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+// End to end over the bus: detection falling back on the supported laptop
+// notifies at once (TestAlerts covers the reasons that don't).
+func TestNotifyOnDegradedDetection(t *testing.T) {
+	c, rig, _ := setup(t, "")
+	signals, err := subscribe(c.conn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil {
-		t.Fatal(err)
-	}
-	n := newDesktopNotifier(bustest.Connect(t, addr))
-	for _, want := range []uint32{0, 7} {
-		if err := n.show(); err != nil {
-			t.Fatal(err)
-		}
-		if got := <-mock.replaces; got != want {
-			t.Errorf("replaces %d, want %d", got, want)
-		}
-	}
+	shown := startWatch(t, c, signals)
+	rig.Power.Set(engine.PowerReading{Source: core.SlimTip, Detection: engine.DetectFallback, Reason: engine.ReasonDSDTChanged})
+	expectShown(t, shown, "Charger detection degraded")
 }

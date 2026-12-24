@@ -35,9 +35,10 @@ commands:
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
-  notify                     show a desktop notification each time the firmware
-                             refuses a charger; runs until stopped (for the
-                             pwrd-notify user service)
+  notify                     show a desktop notification when the firmware
+                             refuses a charger or charger detection degrades;
+                             runs until stopped (for the pwrd-notify user
+                             service)
   help                       show this help
 `
 
@@ -81,7 +82,7 @@ type client struct {
 	// editor overrides $VISUAL and $EDITOR, for tests.
 	editor func(path string) error
 	// notifier overrides the desktop notification, for tests.
-	notifier func() error
+	notifier func(note) error
 }
 
 // parseCommand returns what to run for args; nil means to print the usage,

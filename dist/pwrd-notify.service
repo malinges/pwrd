@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# A user service: shows a desktop notification each time the firmware refuses
-# a charger. Enable it with "systemctl --user enable --now pwrd-notify".
+# A user service: shows a desktop notification when the firmware refuses a
+# charger or charger detection degrades. Enable it with
+# "systemctl --user enable --now pwrd-notify".
 [Unit]
 Description=pwrd desktop notifications
 Documentation=man:pwrctl(1)
