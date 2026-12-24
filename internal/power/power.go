@@ -112,10 +112,13 @@ func (s *Source) checkModel() engine.FallbackReason {
 		m = legionPro5
 	}
 	product, err := os.ReadFile(s.path(dmiProduct))
-	if err != nil {
-		return engine.ReasonDMIMismatch
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Unreadable, which is not a different model: retry next time,
+		// without caching.
+		return engine.ReasonReadError
 	}
-	if strings.TrimSpace(string(product)) != m.product {
+	// No DMI at all is not the decoded model either.
+	if err != nil || strings.TrimSpace(string(product)) != m.product {
 		s.guard, s.guarded = engine.ReasonDMIMismatch, true
 		return s.guard
 	}

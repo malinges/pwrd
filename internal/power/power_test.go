@@ -139,6 +139,30 @@ func TestFallbackReasons(t *testing.T) {
 			t.Errorf("%+v", r)
 		}
 	})
+	t.Run("no DMI", func(t *testing.T) {
+		s, root := newRoot(t, "slim-tip", "1")
+		os.Remove(filepath.Join(root, dmiProduct))
+		if r, _ := s.Read(); r.Reason != engine.ReasonDMIMismatch {
+			t.Errorf("%+v", r)
+		}
+	})
+	// An unreadable model name isn't a different model: it is reported as
+	// a read error, which pwrctl notify reports, and retried.
+	t.Run("unreadable DMI", func(t *testing.T) {
+		s, root := newRoot(t, "slim-tip", "1")
+		os.Remove(filepath.Join(root, dmiProduct))
+		if err := os.Mkdir(filepath.Join(root, dmiProduct), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if r, _ := s.Read(); r.Reason != engine.ReasonReadError {
+			t.Errorf("%+v", r)
+		}
+		os.Remove(filepath.Join(root, dmiProduct))
+		put(t, root, dmiProduct, []byte("83LT\n"))
+		if r, _ := s.Read(); r.Reason != engine.ReasonOK || r.Detection != engine.DetectEC {
+			t.Errorf("not retried once readable: %+v", r)
+		}
+	})
 	t.Run("dsdt-changed", func(t *testing.T) {
 		s, root := newRoot(t, "slim-tip", "1")
 		put(t, root, dsdt, []byte("updated BIOS"))
