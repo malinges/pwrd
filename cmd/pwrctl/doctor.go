@@ -258,8 +258,7 @@ func owners(conn *dbus.Conn, names ...string) (map[string]string, error) {
 	for _, name := range names {
 		var owner string
 		err := conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, name).Store(&owner)
-		var de dbus.Error
-		if errors.As(err, &de) && de.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" {
+		if noOwner(err) {
 			err = nil
 		}
 		if err != nil {

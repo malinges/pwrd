@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 
 	"github.com/godbus/dbus/v5"
 
@@ -14,9 +13,8 @@ import (
 )
 
 // subscribe asks for the signals that can change what pwrd reports:
-// PropertiesChanged from pwrd, and pwrd's name changing owner, after which
-// the properties are read again. Subscribing comes before the first read,
-// so no change falls between them.
+// PropertiesChanged from pwrd, and pwrd's name changing owner. Subscribing
+// comes before the first read, so no change falls between them.
 func subscribe(conn *dbus.Conn) (<-chan *dbus.Signal, error) {
 	if err := conn.AddMatchSignal(dbus.WithMatchSender(api.Name), dbus.WithMatchObjectPath(api.Path),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchMember("PropertiesChanged")); err != nil {
@@ -31,54 +29,42 @@ func subscribe(conn *dbus.Conn) (<-chan *dbus.Signal, error) {
 	return signals, nil
 }
 
-// errStopped: pwrd's bus name lost its owner.
-var errStopped = errors.New("pwrd stopped")
+// errNotRunning: nobody owns pwrd's bus name.
+var errNotRunning = errors.New("pwrd isn't running")
 
-// watch keeps a copy of pwrd's properties, read whole at start and when pwrd
-// (re)appears, and updated by PropertiesChanged. It calls update with a
-// fresh copy each time, or with the error while there is none: the read
-// failed, or errStopped. It returns when ctx is done.
-func (c client) watch(ctx context.Context, signals <-chan *dbus.Signal, update func(map[string]dbus.Variant, error)) error {
-	var props map[string]dbus.Variant
-	read := func() {
-		all, err := c.props()
-		if err != nil {
-			// pwrd isn't running: its name appearing brings a new read.
-			props = nil
-			update(nil, fmt.Errorf("read pwrd's properties: %w", err))
-			return
+// noOwner reports whether err is the bus saying a name has no owner.
+func noOwner(err error) bool {
+	var de dbus.Error
+	return errors.As(err, &de) && (de.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" ||
+		de.Name == "org.freedesktop.DBus.Error.ServiceUnknown")
+}
+
+// watch calls update with pwrd's properties, read at start and again after
+// every signal, or with why they couldn't be read: errNotRunning, or the
+// read's error. A signal only says that something changed: its content is
+// ignored, so a lost, duplicated or reordered signal, or a failed read,
+// is made good by the next one. It returns when ctx is done.
+func watch(ctx context.Context, signals <-chan *dbus.Signal, read func() (map[string]dbus.Variant, error), update func(map[string]dbus.Variant, error)) error {
+	refresh := func() {
+		props, err := read()
+		switch {
+		case noOwner(err):
+			err = errNotRunning
+		case err != nil:
+			err = fmt.Errorf("read pwrd's properties: %w", err)
 		}
-		props = all
-		update(maps.Clone(props), nil)
+		update(props, err)
 	}
-	read()
+	refresh()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case sig, ok := <-signals:
+		case _, ok := <-signals:
 			if !ok {
 				return fmt.Errorf("system bus connection closed")
 			}
-			switch sig.Name {
-			case "org.freedesktop.DBus.Properties.PropertiesChanged":
-				if len(sig.Body) < 2 || sig.Body[0] != api.Iface || props == nil {
-					continue
-				}
-				changed, _ := sig.Body[1].(map[string]dbus.Variant)
-				maps.Copy(props, changed)
-				update(maps.Clone(props), nil)
-			case "org.freedesktop.DBus.NameOwnerChanged":
-				if len(sig.Body) != 3 {
-					continue
-				}
-				if sig.Body[2] != "" {
-					read()
-				} else if props != nil {
-					props = nil
-					update(nil, errStopped)
-				}
-			}
+			refresh()
 		}
 	}
 }

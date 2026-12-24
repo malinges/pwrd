@@ -133,8 +133,8 @@ func (s monitorState) update(props map[string]dbus.Variant, err error) ([]string
 			return nil, s
 		}
 		s.down = true
-		if errors.Is(err, errStopped) {
-			return []string{"pwrd stopped"}, s
+		if errors.Is(err, errNotRunning) {
+			return []string{"pwrd not running"}, s
 		}
 		return []string{"pwrd unavailable: " + err.Error()}, s
 	}
@@ -155,7 +155,7 @@ func (c client) monitor() error {
 	if err != nil {
 		return err
 	}
-	return c.watch(ctx, signals, c.printer())
+	return watch(ctx, signals, c.props, c.printer())
 }
 
 // printer returns watch's update function for monitor: it prints each line

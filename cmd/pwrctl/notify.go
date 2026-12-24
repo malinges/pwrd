@@ -110,7 +110,7 @@ func (c client) notify() error {
 	if err != nil {
 		return err
 	}
-	return c.watch(ctx, signals, c.alerter(show))
+	return watch(ctx, signals, c.props, c.alerter(show))
 }
 
 // alerter returns watch's update function for notify: it shows the alerts'
@@ -120,7 +120,7 @@ func (c client) alerter(show func(note) error) func(map[string]dbus.Variant, err
 	var state alertState
 	return func(props map[string]dbus.Variant, err error) {
 		if err != nil {
-			if !errors.Is(err, errStopped) {
+			if !errors.Is(err, errNotRunning) {
 				fmt.Fprintln(c.stderr, "pwrctl:", err)
 			}
 			return

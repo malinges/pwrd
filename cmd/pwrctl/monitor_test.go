@@ -101,7 +101,7 @@ func TestMonitorState(t *testing.T) {
 		{"still not", nil, errors.New("no owner"), nil},
 		{"appears", a, nil, []string{"pwrd started", "FutureThing: a"}},
 		{"changes", b, nil, []string{"FutureThing: b"}},
-		{"stops", nil, errStopped, []string{"pwrd stopped"}},
+		{"stops", nil, errNotRunning, []string{"pwrd not running"}},
 		{"restarts unchanged", b, nil, []string{"pwrd started"}},
 	}
 	var s monitorState
@@ -140,8 +140,7 @@ func expectLine(t *testing.T, got lines, want string) {
 	}
 }
 
-// End to end over the bus: Fn+Q and a hold reach the monitor as lines, and
-// pwrd's name losing its owner reads as a stop.
+// End to end over the bus: Fn+Q and a hold reach the monitor as lines.
 func TestMonitor(t *testing.T) {
 	c, rig, _ := setup(t, "")
 	out := make(lines, 64)
@@ -150,26 +149,15 @@ func TestMonitor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	relay := make(chan *dbus.Signal, 16)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.watch(ctx, relay, c.printer()) }()
+	go func() { done <- watch(ctx, signals, c.props, c.printer()) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
 			t.Errorf("watch: %v", err)
 		}
 	})
-	go func() {
-		for {
-			select {
-			case s := <-signals:
-				relay <- s
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 
 	expectLine(t, out, "error: none") // the first state, in full
 	rig.Profile.Set(core.LowPower)    // Fn+Q
@@ -178,8 +166,4 @@ func TestMonitor(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectLine(t, out, "hold added: performance by game (play)")
-	relay <- &dbus.Signal{Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{api.Name, ":1.1", ""}}
-	expectLine(t, out, "pwrd stopped")
-	relay <- &dbus.Signal{Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{api.Name, "", ":1.1"}}
-	expectLine(t, out, "pwrd started")
 }

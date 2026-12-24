@@ -4,13 +4,13 @@ package main
 
 import (
 	"context"
+	"io"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/malinges/pwrd/internal/api"
 	"github.com/malinges/pwrd/internal/core"
 	"github.com/malinges/pwrd/internal/engine"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
@@ -67,20 +67,15 @@ func TestDegradedMessages(t *testing.T) {
 	}
 }
 
-func propertiesChanged(iface string, changed map[string]dbus.Variant) *dbus.Signal {
-	return &dbus.Signal{Name: "org.freedesktop.DBus.Properties.PropertiesChanged",
-		Body: []any{iface, changed, []string{}}}
-}
-
-// startWatch runs watch on signals and returns a channel that receives the
-// summary of each notification shown.
+// startWatch runs watch over the bus and returns a channel that receives
+// the summary of each notification shown.
 func startWatch(t *testing.T, c *client, signals <-chan *dbus.Signal) <-chan string {
 	t.Helper()
 	shown := make(chan string, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	update := c.alerter(func(n note) error { shown <- n.Summary; return nil })
-	go func() { done <- c.watch(ctx, signals, update) }()
+	go func() { done <- watch(ctx, signals, c.props, update) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -110,26 +105,20 @@ func expectShown(t *testing.T, shown <-chan string, want ...string) {
 	}
 }
 
-// Changes merge into the properties read at start; other interfaces are
-// ignored; a pwrd restart re-reads them without notifying again.
-func TestWatchSignals(t *testing.T) {
-	c, _, _ := setup(t, "")
-	signals := make(chan *dbus.Signal)
-	shown := startWatch(t, c, signals)
-	expectShown(t, shown) // pwrd reports nothing wrong at start
-
-	refused := map[string]dbus.Variant{"ChargerRefused": dbus.MakeVariant(true)}
-	signals <- propertiesChanged(api.Iface, refused)
-	expectShown(t, shown, "Charger refused")
-	signals <- propertiesChanged(api.Iface, refused)
-	signals <- propertiesChanged("org.example.Other", map[string]dbus.Variant{"ChargerRefused": dbus.MakeVariant(false)})
-	signals <- propertiesChanged(api.Iface, map[string]dbus.Variant{"AdapterWatts": dbus.MakeVariant(uint32(0))})
-	expectShown(t, shown)
-
-	// pwrd restarted: the read (not refused, from the rig) resets the alert.
-	signals <- &dbus.Signal{Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{api.Name, "", ":1.99"}}
-	signals <- propertiesChanged(api.Iface, refused)
-	expectShown(t, shown, "Charger refused")
+// A pwrd restart doesn't notify again for a condition that still holds.
+func TestAlerterAcrossRestart(t *testing.T) {
+	var shown []string
+	c := client{stderr: io.Discard}
+	update := c.alerter(func(n note) error { shown = append(shown, n.Summary); return nil })
+	refused := props(true, "ec", "ok")
+	update(refused, nil)
+	update(nil, errNotRunning)
+	update(refused, nil)
+	update(props(false, "ec", "ok"), nil)
+	update(refused, nil)
+	if want := []string{"Charger refused", "Charger refused"}; !slices.Equal(shown, want) {
+		t.Errorf("shown %v, want %v", shown, want)
+	}
 }
 
 // End to end over the bus: once debounced, a refused charger reaches the
