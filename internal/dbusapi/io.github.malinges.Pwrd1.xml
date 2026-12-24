@@ -1,0 +1,79 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  SPDX-License-Identifier: GPL-3.0-or-later
+
+  pwrd's native API, served at /io/github/malinges/Pwrd on io.github.malinges.Pwrd.
+  This file is the contract: the daemon must export exactly these members.
+
+  Profiles are platform profile names: low-power, balanced, performance, max-power, custom.
+  Power sources: battery, usb-c, usb-c-refused (connected but refused by the firmware), slim-tip.
+
+  CPU settings dictionaries (a{sv}) use these keys:
+    governor  s  "powersave" or "performance"
+    epp       s  energy_performance_preference: "default", "performance",
+                 "balance_performance", "balance_power" or "power"
+    boost     b
+    min_freq  s  "lowest" or "lowest_nonlinear"
+    max_freq  s  "max" or a frequency in kHz, as a decimal string
+  An override may carry any subset of the keys. Unknown keys are rejected.
+
+  Errors:
+    io.github.malinges.Pwrd1.Error.InvalidConfig  the config text or an override does not validate
+    io.github.malinges.Pwrd1.Error.StaleRevision  ReplaceConfig's expected revision is not the current one
+    io.github.malinges.Pwrd1.Error.Unavailable    the hardware refused or could not be reached
+    org.freedesktop.DBus.Error.AccessDenied       polkit refused the caller
+    org.freedesktop.DBus.Error.InvalidArgs        an argument is malformed (unknown profile name)
+-->
+<node>
+  <interface name="io.github.malinges.Pwrd1">
+    <!-- Make a manual selection. Releases all holds and clears the override. Needs .set-profile. -->
+    <method name="SetProfile">
+      <arg type="s" name="profile" direction="in"/>
+    </method>
+    <!-- Temporary CPU settings over the mapped ones, until the next manual or source change. Needs .override. -->
+    <method name="SetOverride">
+      <arg type="a{sv}" name="settings" direction="in"/>
+    </method>
+    <method name="ClearOverride"/>
+    <!-- The config as TOML text, and its revision. -->
+    <method name="GetConfig">
+      <arg type="s" name="config" direction="out"/>
+      <arg type="s" name="revision" direction="out"/>
+    </method>
+    <!-- Validate, save verbatim and apply. Fails with StaleRevision unless expected_revision is current. Needs .configure. -->
+    <method name="ReplaceConfig">
+      <arg type="s" name="config" direction="in"/>
+      <arg type="s" name="expected_revision" direction="in"/>
+      <arg type="s" name="revision" direction="out"/>
+    </method>
+
+    <!-- What the firmware runs: the written profile if the source allows it, balanced otherwise. -->
+    <property type="s" name="PlatformProfile" access="read"/>
+    <!-- The last manual selection. -->
+    <property type="s" name="SelectedProfile" access="read"/>
+    <!-- Profiles the current source lets the firmware run. -->
+    <property type="as" name="AvailableProfiles" access="read"/>
+    <property type="s" name="PowerSource" access="read"/>
+    <!-- "ec" or "fallback". -->
+    <property type="s" name="PowerSourceDetection" access="read"/>
+    <!-- "ok", "module-not-loaded", "debugfs-unavailable", "lockdown", "dmi-mismatch", "dsdt-changed" or "read-error". -->
+    <property type="s" name="PowerSourceDetectionReason" access="read"/>
+    <!-- The adapter's rated wattage from the EC; 0 on battery, when refused, or in fallback detection. -->
+    <property type="u" name="AdapterWatts" access="read"/>
+    <!-- The firmware's dGPU power-limit level (EC DGDF); 0 in fallback detection. -->
+    <property type="u" name="GpuPowerLevel" access="read"/>
+    <!-- The CPU settings pwrd applies now, override included. -->
+    <property type="a{sv}" name="Cpu" access="read"/>
+    <!-- The override as set, empty when there is none. -->
+    <property type="a{sv}" name="Override" access="read"/>
+    <!-- False while a hold suspends the override, or when there is none. -->
+    <property type="b" name="OverrideActive" access="read"/>
+    <!-- Holds taken through the ppd API: Profile (platform name), Reason, ApplicationId. -->
+    <property type="aa{sv}" name="Holds" access="read"/>
+    <!-- Hex SHA-256 of the config file as saved. -->
+    <property type="s" name="ConfigRevision" access="read"/>
+    <!-- The last failure to apply settings, empty once an apply succeeds. -->
+    <property type="s" name="LastError" access="read"/>
+  </interface>
+</node>

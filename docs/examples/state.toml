@@ -1,0 +1,9 @@
+# /var/lib/pwrd/state.toml: what pwrd learns at runtime. The daemon owns
+# this file; this example shows its shape.
+version = 1
+
+# The profile last chosen manually on each power source. A source only
+# remembers profiles it lets the firmware run.
+[remembered]
+battery = "low-power"
+slim-tip = "performance"

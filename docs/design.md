@@ -10,7 +10,7 @@
 
 ## Scope
 - `pwrd` (the daemon) and `pwrctl` (the CLI), in Go. They replace power-mode-listener, charger-state-listener and cpupower.service, and take over power-profiles-daemon's (ppd's) role.
-- Inputs are the platform profile and the power source (battery, USB-C or the barrel charger). Outputs are the CPU settings (governor, EPP, boost, min and max frequency) and the platform profile.
+- Inputs are the platform profile and the power source (battery, USB-C or the slim-tip charger). Outputs are the CPU settings (governor, EPP, boost, min and max frequency) and the platform profile.
 - Everything is configurable at runtime: the mapping from profile and power source to CPU settings, the charger rules, and temporary overrides.
 - License **GPL-3.0-or-later**. *Why:* it matches ppd and the ecosystem, it allows porting ppd's GPL-3 integration tests, and a system daemon gains little from a permissive license.
 - Repo `~/git/pwrd`, local-only at first. It will be published later as `github.com/malinges/pwrd`, which is already the Go module path. Installed with a PKGBUILD.
@@ -32,7 +32,7 @@
 - **adapters**:
   - `sysfs` (the profile sensor via inotify, the CPU writer, the profile writer; the root path is configurable),
   - `uevent` (netlink),
-  - `jsonstore`,
+  - `store` (the TOML config and state files, with durable writes),
   - `dbus` (our own interface and the ppd mirror, both thin translations into engine commands).
 - **cmd/pwrd** only wires the adapters together. **cmd/pwrctl** is a D-Bus client.
 
@@ -72,7 +72,8 @@
   - The EC read sits behind the PowerSource `Sensor` port, in its own adapter, which works as an anti-corruption layer: offsets specific to this model never leave it.
   - Byte 0x50 looks like the adapter's rated wattage (100 for USB-C, 245 for the slim tip, 0 on battery). It could later give the "high-power vs low-power charger" distinction.
 - A source change only counts once the reading has been stable for about 2 s. *Why:* USB-C takes about 1 s to bring both signals up and sends a burst of uevents.
-- **Allowed modes:** the barrel charger allows all of them. USB-C and battery allow only low-power and balanced.
+- **Allowed modes:** the slim-tip charger allows all of them. USB-C and battery allow only low-power and balanced.
+- **Sources:** `battery`, `usb-c-refused` (connected, refused by the firmware), `usb-c` and `slim-tip` (with or without USB-C). The CPU mapping and the per-source memory use three **tiers**, `battery`, `usb-c` and `slim-tip`, with `usb-c-refused` in the battery tier. *Why:* a refused charger behaves exactly like battery, so a separate column could only drift out of sync, while status still names it.
 - **Running profile = selected profile if allowed on the current source, otherwise balanced.** This is a pure core function that mirrors the firmware.
   - *Why:* the profile file only shows the selection, and nothing else reports what the firmware is actually running.
   - The CPU mapping is applied to the running profile. *Why:* on battery with custom selected, the firmware runs balanced, so balanced CPU settings are the ones that match.
@@ -83,12 +84,13 @@
 - **Built-in default config matches ppd's amd_pstate mapping, with no frequency cap.** *Why:* pwrd works out of the box like the stock system it replaces. Personal tuning, such as performance governor and EPP in balanced, belongs in the user's config only.
 
   - low-power: powersave governor, EPP power, boost off, min freq lowest.
-  - balanced: powersave governor, EPP balance_performance on the barrel charger and on USB-C, balance_power on battery, boost on, min freq lowest nonlinear. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
+  - balanced: powersave governor, EPP balance_performance on the slim-tip charger and on USB-C, balance_power on battery, boost on, min freq lowest nonlinear. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
   - performance, custom and max-power: performance governor, EPP performance, boost on, min freq lowest nonlinear.
   Max freq is `max` in every mode.
 - **Frequencies are symbolic in config:** min is `lowest` or `lowest_nonlinear`, max is `max` or a kHz value. They're resolved against sysfs at apply time, *after* boost is written, because `cpuinfo_max_freq` drops to nominal when boost is off. *Why:* writing a max that was read while boost was off would keep the cap at the nominal clock once boost comes back on.
-- **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, the CPU lookup always uses the barrel-charger entry, whatever the source. This is exactly ppd's semantics: its drivers stop tracking battery when the flag is off. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
-- **Charger rules have no defaults.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
+- **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, the CPU lookup always uses the slim-tip entry, whatever the source. This is exactly ppd's semantics: its drivers stop tracking battery when the flag is off. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
+- **Charger rules** are the per-source memory, switched by `remember_per_source` (default true). *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
+- **Charger rules have no default profiles.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
 - **What gets remembered:** the selection made while on a source, and only modes that source allows.
   - Every observed change is manual, because the firmware never writes the file.
   - A selection inherited across an edge doesn't count, for example custom still selected after an unplug.
@@ -111,13 +113,15 @@
 
 ## D-Bus
 - **Our own interface** `io.github.malinges.Pwrd1` at `/io/github/malinges/Pwrd`, on bus name `io.github.malinges.Pwrd`. This is the native API for pwrd's whole model, in its own vocabulary: the real platform profiles and power sources.
-  - Properties: `PlatformProfile`, `SelectedProfile`, `AvailableProfiles`, `PowerSource`, `PowerSourceDetection`, `AdapterWatts`, `GpuPowerLevel` (read-only, from `DGDF`), `Cpu`, `Override`, `Holds` (read-only; holds are taken through the ppd mirror), `ConfigRevision`, `LastError`.
+  - Properties: `PlatformProfile` (the running profile), `SelectedProfile` (the manual selection), `AvailableProfiles`, `PowerSource`, `PowerSourceDetection`, `PowerSourceDetectionReason`, `AdapterWatts`, `GpuPowerLevel` (read-only, from `DGDF`), `Cpu`, `Override`, `OverrideActive`, `Holds` (read-only; holds are taken through the ppd mirror), `ConfigRevision`, `LastError`.
+  - The contract is `internal/dbusapi/io.github.malinges.Pwrd1.xml`, which documents every value.
   - Methods:
     - `SetProfile`, which accepts all five platform profiles;
     - `SetOverride(a{sv})` and `ClearOverride`;
-    - `GetConfig` and `ReplaceConfig(json, expected_revision)`;
-    - granular setters that build a new config and go through the same Validate, save and apply path.
-  - Errors: `InvalidConfig`, `Unavailable`, `StaleRevision`, `NotAuthorized`.
+    - `GetConfig` and `ReplaceConfig(toml, expected_revision)`;
+    - granular setters that build a new config and go through the same Validate, save and apply path (deferred with the granular pwrctl commands).
+  - Errors: `InvalidConfig`, `Unavailable` and `StaleRevision` in our namespace; a polkit refusal is the standard `org.freedesktop.DBus.Error.AccessDenied` and a malformed argument `InvalidArgs`. *Why:* standard names where one exists, as ppd does for polkit.
+  - **`ConfigRevision` is the hex SHA-256 of the config file as saved** (of the compiled-in defaults' canonical text when there is no file). *Why:* a content hash survives daemon restarts, so a revision read before a restart can't match a different config by accident, as a restarting counter could.
   - *Why a native interface:* the ppd API can't express custom or max-power, power sources, CPU settings or config.
   - *Why it also covers what overlaps with ppd* (profile, holds): pwrctl and the frontend need only one interface, in one vocabulary.
   - *Why `a{sv}` for CPU settings:* fields can be added without breaking the signature, the same reason ppd uses it.
@@ -127,7 +131,9 @@
     1. custom and max-power are reported as `performance`;
     2. `Profiles` only lists what the current source allows (tuned-ppd does the same), so game-performance skips the hold on battery instead of the hold failing;
     3. external changes show up instantly, with no 2 s delay;
-    4. Fn+Q releases holds (ppd keeps them dormant).
+    4. Fn+Q releases holds (ppd keeps them dormant);
+    5. `PropertiesChanged` carries `Actions` with its declared type, where ppd sends a value of the wrong type.
+  - The full contract, with each rule's ppd source line and test, is `docs/ppd-compat.md`. In short: `ActiveProfile` is the ppd name of the *running* profile, so it is always in `Profiles`; `Version` is `0.30`, the API version cloned; `Profiles` entries report `Driver` = `multiple`, as ppd does with a CPU and a platform driver.
   - `Actions` and `ActionsInfo` are empty, and `SetActionEnabled` fails as "unknown action". That's ppd's own behaviour when no actions exist, so it isn't a deviation.
 - **Startup and single instance:**
   1. Take `io.github.malinges.Pwrd` with DO_NOT_QUEUE. It is the instance lock.
@@ -140,6 +146,7 @@
 ## Storage
 - **Config:** `/etc/pwrd/pwrd.toml` holds the user's intent: mappings and rules.
   - **TOML**, decoded strictly with `github.com/pelletier/go-toml/v2` (`DisallowUnknownFields`), then parsed into typed values through `core.Validate`.
+  - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_per_source`, then one `[profiles.<profile>]` table per platform profile with all five settings, and optional `[profiles.<profile>.<tier>]` sub-tables overriding some of them. A missing profile table keeps its built-in default. A sub-table for a tier that never runs the profile (performance on battery) is an error. *Why:* the common case stays short, nothing merges implicitly inside a table, and a setting that could never take effect is caught at validation instead of silently ignored.
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
   - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`,.
@@ -204,12 +211,12 @@
 ## Firmware model (measured 2026-12-23, Legion, lenovo-wmi-gamezone)
 - **sysfs holds one *selected* mode.** The firmware runs that mode if the supplying charger allows it, and otherwise runs balanced. Measured:
   - unplugging in performance or custom turned the LED white while sysfs kept the old value;
-  - replugging the barrel charger brought the selected mode back.
+  - replugging the slim-tip charger brought the selected mode back.
 - **The firmware never writes the profile file itself.** Every value change comes from Fn+Q or from a writer. *Consequence:* any change pwrd observes is a manual choice, so no time window is needed to tell manual changes from firmware ones.
 - **Writes are always accepted,** even for a mode the current source doesn't allow (rc 0, and the value reads back). *Consequence:* pwrd can't learn about restrictions from write errors. It has to derive the running mode itself.
 - **Fn+Q:**
   - on a restricted source it toggles between balanced and low-power, and updates the selection;
-  - on the barrel charger it cycles through all modes (performance → custom → balanced was observed).
+  - on the slim-tip charger it cycles through all modes (performance → custom → balanced was observed).
 - **No memory per source:** whatever is selected on battery is still selected after replug. In block 1, low-power stayed low-power.
 - **Timings:**
   - `ADP0/online` changes about 300 ms before its uevent;
@@ -219,9 +226,9 @@
   - ppd reacts 2.0 s after every change.
 - **USB-C restricts the firmware exactly like battery,** but UPower reports `OnBattery=false` on USB-C.
 - **With both chargers plugged in, sysfs can't tell them apart, but the EC can.**
-  - Plugging USB-C in next to the barrel charger: performance stays available.
-  - Removing the barrel charger while USB-C stays in: `ADP0/online` drops to 0 for about 1.1 s, then returns to 1.
-  - Re-adding the barrel charger: no sysfs value changes at all; only an `ONLINE=1` uevent is sent.
+  - Plugging USB-C in next to the slim-tip charger: performance stays available.
+  - Removing the slim-tip charger while USB-C stays in: `ADP0/online` drops to 0 for about 1.1 s, then returns to 1.
+  - Re-adding the slim-tip charger: no sysfs value changes at all; only an `ONLINE=1` uevent is sent.
   - None of the ~9,000 readable sysfs attributes differ between the two (power_supply, typec, usb_power_delivery, firmware-attributes, hwmon, WMI, UCSI debugfs). That includes the firmware power limits (`lenovo-wmi-other-0` PPT and cTGP).
   - EC `ERAX` fields, as decoded from the DSDT and dumped through `ec_sys`, each stable across 3–5 dumps:
     - battery: `ADPT`=0, `ADPI`=0, `ACMO`=0, `APTS`=0, `PDTT`=0, byte 0x50 = 0;

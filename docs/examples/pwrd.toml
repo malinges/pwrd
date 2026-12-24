@@ -1,0 +1,67 @@
+# /etc/pwrd/pwrd.toml: pwrd's configuration.
+#
+# This example is the built-in default, which matches power-profiles-daemon's
+# amd_pstate mapping with no frequency cap. Without this file pwrd behaves the
+# same. Edit it with "pwrctl config edit", which validates it and keeps your
+# comments.
+
+version = 1
+
+# When false, CPU settings ignore the power source and always use the
+# slim-tip values ("powerprofilesctl configure-battery-aware" sets this).
+battery_aware = true
+
+# On a power source change, switch to the profile last chosen on that source.
+remember_per_source = true
+
+# One table per platform profile, giving the CPU settings applied while the
+# firmware runs it. Every profile table needs all five settings:
+#   governor  "powersave" or "performance"
+#   epp       "default", "performance", "balance_performance", "balance_power"
+#             or "power". The performance governor requires "performance".
+#   boost     true or false
+#   min_freq  "lowest" (cpuinfo_min_freq) or "lowest_nonlinear"
+#   max_freq  "max" (cpuinfo_max_freq) or a cap in kHz, such as 4500000
+#
+# A sub-table named after a power source ("battery", "usb-c", "slim-tip")
+# overrides some of the settings on that source. A refused USB-C charger
+# counts as battery. Battery and USB-C only run low-power and balanced, so
+# other profiles can't have those sub-tables.
+
+[profiles.low-power]
+governor = "powersave"
+epp = "power"
+boost = false
+min_freq = "lowest"
+max_freq = "max"
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.balanced.battery]
+epp = "balance_power"
+
+[profiles.performance]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.max-power]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.custom]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
