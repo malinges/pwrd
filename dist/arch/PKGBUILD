@@ -27,7 +27,7 @@ pkgver() {
 build() {
 	cd pwrd
 	export CGO_ENABLED=0 GOFLAGS='-trimpath -mod=readonly -modcacherw'
-	go build -o "$srcdir/bin/" ./cmd/pwrd ./cmd/pwrctl
+	go build -o "$srcdir/bin/" ./cmd/pwrd ./cmd/pwrctl ./cmd/pwrd-notify
 	go test -c -o "$srcdir/bin/ppd-compat.test" ./internal/mirror
 }
 
@@ -40,6 +40,7 @@ package() {
 	cd pwrd
 	install -Dm755 "$srcdir/bin/pwrd" "$pkgdir/usr/bin/pwrd"
 	install -Dm755 "$srcdir/bin/pwrctl" "$pkgdir/usr/bin/pwrctl"
+	install -Dm755 "$srcdir/bin/pwrd-notify" "$pkgdir/usr/bin/pwrd-notify"
 	install -Dm644 dist/pwrd.service "$pkgdir/usr/lib/systemd/system/pwrd.service"
 	install -Dm644 dist/pwrd-notify.service "$pkgdir/usr/lib/systemd/user/pwrd-notify.service"
 	install -Dm644 dist/io.github.malinges.Pwrd.conf "$pkgdir/usr/share/dbus-1/system.d/io.github.malinges.Pwrd.conf"
@@ -51,6 +52,7 @@ package() {
 	install -Dm644 dist/pwrd.toml "$pkgdir/etc/pwrd/pwrd.toml"
 	install -Dm644 docs/man/pwrd.8 "$pkgdir/usr/share/man/man8/pwrd.8"
 	install -Dm644 docs/man/pwrctl.1 "$pkgdir/usr/share/man/man1/pwrctl.1"
+	install -Dm644 docs/man/pwrd-notify.1 "$pkgdir/usr/share/man/man1/pwrd-notify.1"
 	install -Dm644 docs/man/pwrd.toml.5 "$pkgdir/usr/share/man/man5/pwrd.toml.5"
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/pwrd/LICENSE"
 }

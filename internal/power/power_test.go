@@ -147,7 +147,7 @@ func TestFallbackReasons(t *testing.T) {
 		}
 	})
 	// An unreadable model name isn't a different model: it is reported as
-	// a read error, which pwrctl notify reports, and retried.
+	// a read error, which pwrd-notify reports, and retried.
 	t.Run("unreadable DMI", func(t *testing.T) {
 		s, root := newRoot(t, "slim-tip", "1")
 		os.Remove(filepath.Join(root, dmiProduct))

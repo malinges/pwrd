@@ -13,11 +13,11 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/apiclient"
 	"github.com/malinges/pwrd/internal/config"
 )
 
@@ -41,10 +41,6 @@ commands:
                              bus names, charger detection, CPU control, config
   monitor                    print pwrd's state, then each change as it
                              happens, until stopped
-  notify                     show a desktop notification when the firmware
-                             refuses a charger or charger detection degrades;
-                             runs until stopped (for the pwrd-notify user
-                             service)
   help                       show this help
 `
 
@@ -79,21 +75,19 @@ func fail(err error) {
 var errUsage = errors.New("usage")
 
 type client struct {
-	conn   *dbus.Conn
-	obj    dbus.BusObject
+	conn   *dbus.Conn // the system bus
+	pwrd   apiclient.Client
 	stdin  *bufio.Reader
 	stdout io.Writer
 	stderr io.Writer
 	// editor overrides $VISUAL and $EDITOR, for tests.
 	editor func(path string) error
-	// notifier overrides the desktop notification, for tests.
-	notifier func(note) error
 }
 
 // newClient talks to pwrd over conn. What it prints goes through safeWriter,
 // since parts of it come from pwrd's clients.
 func newClient(conn *dbus.Conn, stdin io.Reader, stdout, stderr io.Writer) client {
-	return client{conn: conn, obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(stdin),
+	return client{conn: conn, pwrd: apiclient.New(conn), stdin: bufio.NewReader(stdin),
 		stdout: safeWriter{stdout}, stderr: safeWriter{stderr}}
 }
 
@@ -104,8 +98,6 @@ func parseCommand(args []string) (func(client) error, error) {
 		return client.status, nil
 	}
 	switch cmd, rest := args[0], args[1:]; {
-	case cmd == "notify" && len(rest) == 0:
-		return client.notify, nil
 	case cmd == "monitor" && len(rest) == 0:
 		return client.monitor, nil
 	case cmd == "doctor" && len(rest) == 0:
@@ -136,20 +128,9 @@ func parseCommand(args []string) (func(client) error, error) {
 	return nil, errUsage
 }
 
-// callTimeout bounds every D-Bus call, so a hung pwrd, systemd or
-// notification server can't hang pwrctl. It is the usual bus default.
-const callTimeout = 25 * time.Second
-
-// call calls method on obj, giving up after callTimeout or when ctx is done.
-func call(ctx context.Context, obj dbus.BusObject, method string, args ...any) *dbus.Call {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel() // CallWithContext has waited for the reply
-	return obj.CallWithContext(ctx, method, 0, args...)
-}
-
 // call calls one of pwrd's methods, for a command run once.
 func (c client) call(method string, args ...any) *dbus.Call {
-	return call(context.Background(), c.obj, api.Iface+"."+method, args...)
+	return c.pwrd.Call(context.Background(), method, args...)
 }
 
 // parseOverride turns key=value arguments into the override dictionary;
@@ -177,34 +158,21 @@ func parseOverride(args []string) (map[string]dbus.Variant, error) {
 	return out, nil
 }
 
-func (c client) props(ctx context.Context) (map[string]dbus.Variant, error) {
-	var props map[string]dbus.Variant
-	err := call(ctx, c.obj, "org.freedesktop.DBus.Properties.GetAll", api.Iface).Store(&props)
-	return props, err
-}
-
-// prop returns property k, or the zero value when pwrd doesn't have it: pwrd
-// may be an older build than pwrctl.
-func prop[T any](props map[string]dbus.Variant, k string) T {
-	v, _ := props[k].Value().(T)
-	return v
-}
-
 // overrideText describes the override, and false if there is none.
 func overrideText(props map[string]dbus.Variant) (string, bool) {
-	o := prop[map[string]dbus.Variant](props, "Override")
+	o := apiclient.Prop[map[string]dbus.Variant](props, "Override")
 	if len(o) == 0 {
 		return "", false
 	}
 	state := "active"
-	if !prop[bool](props, "OverrideActive") {
+	if !apiclient.Prop[bool](props, "OverrideActive") {
 		state = "suspended"
 	}
 	return fmt.Sprintf("%s (%s)", formatSettings(o), state), true
 }
 
 func (c client) showOverride() error {
-	props, err := c.props(context.Background())
+	props, err := c.pwrd.Props(context.Background())
 	if err != nil {
 		return err
 	}
@@ -217,7 +185,7 @@ func (c client) showOverride() error {
 }
 
 func (c client) status() error {
-	props, err := c.props(context.Background())
+	props, err := c.pwrd.Props(context.Background())
 	if err != nil {
 		return err
 	}
@@ -227,16 +195,16 @@ func (c client) status() error {
 
 // writeStatus renders pwrd's properties for people.
 func writeStatus(w io.Writer, props map[string]dbus.Variant) {
-	s := func(k string) string { return prop[string](props, k) }
+	s := func(k string) string { return apiclient.Prop[string](props, k) }
 	fmt.Fprintf(w, "profile:   %s (selected %s %s)\n", s("PlatformProfile"), s("SelectedProfile"),
-		causeText(prop[map[string]dbus.Variant](props, "SelectionCause")))
-	fmt.Fprintf(w, "available: %s\n", strings.Join(prop[[]string](props, "AvailableProfiles"), ", "))
+		causeText(apiclient.Prop[map[string]dbus.Variant](props, "SelectionCause")))
+	fmt.Fprintf(w, "available: %s\n", strings.Join(apiclient.Prop[[]string](props, "AvailableProfiles"), ", "))
 	fmt.Fprintf(w, "source:    %s (detected by %s)\n", sourceText(props), detectionText(props))
 	fmt.Fprintf(w, "cpu:       %s\n", cpuText(props))
 	if o, ok := overrideText(props); ok {
 		fmt.Fprintf(w, "override:  %s\n", o)
 	}
-	for _, h := range prop[[]map[string]dbus.Variant](props, "Holds") {
+	for _, h := range apiclient.Prop[[]map[string]dbus.Variant](props, "Holds") {
 		fmt.Fprintf(w, "hold:      %s\n", holdText(h))
 	}
 	if e := s("LastError"); e != "" {
@@ -247,11 +215,11 @@ func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 // sourceText describes the power source, the adapter's wattage and a
 // refused charger.
 func sourceText(props map[string]dbus.Variant) string {
-	source := prop[string](props, "PowerSource")
-	if watts := prop[uint32](props, "AdapterWatts"); watts > 0 {
+	source := apiclient.Prop[string](props, "PowerSource")
+	if watts := apiclient.Prop[uint32](props, "AdapterWatts"); watts > 0 {
 		source += fmt.Sprintf(", %d W", watts)
 	}
-	if prop[bool](props, "ChargerRefused") {
+	if apiclient.Prop[bool](props, "ChargerRefused") {
 		source += ", charger refused as too weak"
 	}
 	return source
@@ -260,17 +228,17 @@ func sourceText(props map[string]dbus.Variant) string {
 // detectionText says how the power source is detected, and why when it
 // falls back.
 func detectionText(props map[string]dbus.Variant) string {
-	detection := prop[string](props, "PowerSourceDetection")
+	detection := apiclient.Prop[string](props, "PowerSourceDetection")
 	if detection != "ec" {
-		detection += ": " + prop[string](props, "PowerSourceDetectionReason")
+		detection += ": " + apiclient.Prop[string](props, "PowerSourceDetectionReason")
 	}
 	return detection
 }
 
 // cpuText describes the CPU settings, and why they aren't applied if so.
 func cpuText(props map[string]dbus.Variant) string {
-	cpu := formatSettings(prop[map[string]dbus.Variant](props, "Cpu"))
-	if why := prop[string](props, "CpuNotManaged"); why != "" {
+	cpu := formatSettings(apiclient.Prop[map[string]dbus.Variant](props, "Cpu"))
+	if why := apiclient.Prop[string](props, "CpuNotManaged"); why != "" {
 		cpu += " (not applied: " + why + ")"
 	}
 	return cpu

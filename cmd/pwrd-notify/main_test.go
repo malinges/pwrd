@@ -12,6 +12,9 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/malinges/pwrd/internal/api/apitest"
+	"github.com/malinges/pwrd/internal/apiclient"
+	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
 	"github.com/malinges/pwrd/internal/engine"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
@@ -68,40 +71,66 @@ func TestDegradedMessages(t *testing.T) {
 	}
 }
 
-// startWatch runs watch over the bus and returns a channel that receives
-// the summary of each notification shown.
-func startWatch(t *testing.T, c *client, signals <-chan *dbus.Signal) <-chan string {
-	t.Helper()
-	shown := make(chan string, 10)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	update := c.alerter(func(n note) error { shown <- n.Summary; return nil })
-	go func() { done <- watch(ctx, signals, c.props, update) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("watch: %v", err)
-		}
-	})
-	return shown
+// notifications is a desktop notification service.
+type notifications struct {
+	shown  chan shown
+	lastID uint32
 }
 
-func expectShown(t *testing.T, shown <-chan string, want ...string) {
+type shown struct {
+	summary  string
+	replaces uint32
+}
+
+func (n *notifications) Notify(_ string, replaces uint32, _, summary, _ string, _ []string, _ map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
+	n.shown <- shown{summary, replaces}
+	if replaces != 0 {
+		return replaces, nil
+	}
+	n.lastID++
+	return n.lastID, nil
+}
+
+// start runs pwrd-notify against a test pwrd, with a notification service on
+// the same bus.
+func start(t *testing.T) (*enginetest.Rig, <-chan shown) {
 	t.Helper()
-	deadline := time.After(5 * time.Second)
-	for _, w := range want {
-		select {
-		case got := <-shown:
-			if got != w {
-				t.Fatalf("shown %q, want %q", got, w)
-			}
-		case <-deadline:
-			t.Fatalf("%q not shown", w)
+	addr, rig := apitest.Start(t)
+	session := bustest.Connect(t, addr)
+	n := &notifications{shown: make(chan shown, 10)}
+	if err := session.Export(n, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	system := bustest.Connect(t, addr)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	var stderr strings.Builder
+	go func() { done <- run(ctx, system, session, &stderr) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil || stderr.Len() > 0 {
+			t.Errorf("run: %v, stderr %q", err, &stderr)
 		}
+	})
+	return rig, n.shown
+}
+
+func expectShown(t *testing.T, got <-chan shown, want shown) {
+	t.Helper()
+	select {
+	case g := <-got:
+		if g != want {
+			t.Fatalf("shown %+v, want %+v", g, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%+v not shown", want)
 	}
 	select {
-	case got := <-shown:
-		t.Fatalf("unexpected notification %q", got)
+	case g := <-got:
+		t.Fatalf("unexpected notification %+v", g)
 	case <-time.After(50 * time.Millisecond):
 	}
 }
@@ -111,11 +140,10 @@ func expectShown(t *testing.T, shown <-chan string, want ...string) {
 func TestAlerterAcrossRestart(t *testing.T) {
 	var shown []string
 	var stderr strings.Builder
-	c := client{stderr: &stderr}
-	update := c.alerter(func(n note) error { shown = append(shown, n.Summary); return nil })
+	update := alerter(func(n note) error { shown = append(shown, n.Summary); return nil }, &stderr)
 	refused := props(true, "ec", "ok")
 	update(refused, nil)
-	update(nil, errNotRunning)
+	update(nil, apiclient.ErrNotRunning)
 	update(nil, errors.New("timeout"))
 	update(refused, nil)
 	update(props(false, "ec", "ok"), nil)
@@ -123,35 +151,24 @@ func TestAlerterAcrossRestart(t *testing.T) {
 	if want := []string{"Charger refused", "Charger refused"}; !slices.Equal(shown, want) {
 		t.Errorf("shown %v, want %v", shown, want)
 	}
-	if got := stderr.String(); got != "pwrctl: timeout\n" {
+	if got := stderr.String(); got != "pwrd-notify: timeout\n" {
 		t.Errorf("stderr %q", got)
 	}
 }
 
-// End to end over the bus: once debounced, a refused charger reaches the
-// notifier through PropertiesChanged.
-func TestNotifyOnRefusal(t *testing.T) {
-	c, rig, _ := setup(t, "")
-	signals, err := subscribe(context.Background(), c.conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown := startWatch(t, c, signals)
-	refused := enginetest.EC(core.Battery)
-	refused.ChargerRefused = true
-	rig.Power.Set(refused)
-	expectShown(t, shown, "Charger refused")
-}
-
-// End to end over the bus: detection falling back on the supported laptop
-// notifies at once (TestAlerts covers the reasons that don't).
-func TestNotifyOnDegradedDetection(t *testing.T) {
-	c, rig, _ := setup(t, "")
-	signals, err := subscribe(context.Background(), c.conn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown := startWatch(t, c, signals)
-	rig.Power.Set(engine.PowerReading{Source: core.SlimTip, Detection: engine.DetectFallback, Reason: engine.ReasonDSDTChanged})
-	expectShown(t, shown, "Charger detection degraded")
+// End to end over the bus: a refused charger, once debounced, and degraded
+// detection each reach the desktop as their own notification, and a new
+// message replaces the alert's previous one.
+func TestRun(t *testing.T) {
+	rig, got := start(t)
+	reading := enginetest.EC(core.Battery)
+	reading.ChargerRefused = true
+	rig.Power.Set(reading)
+	expectShown(t, got, shown{"Charger refused", 0})
+	reading.Detection, reading.Reason = engine.DetectFallback, engine.ReasonDSDTChanged
+	rig.Power.Set(reading)
+	expectShown(t, got, shown{"Charger detection degraded", 0})
+	reading.Reason = engine.ReasonReadError
+	rig.Power.Set(reading)
+	expectShown(t, got, shown{"Charger detection degraded", 2})
 }

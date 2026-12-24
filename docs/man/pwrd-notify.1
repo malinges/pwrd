@@ -1,0 +1,35 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PWRD-NOTIFY 1 2026-12-24 pwrd "User Commands"
+.SH NAME
+pwrd-notify \- desktop notifications about chargers from pwrd
+.SH SYNOPSIS
+.B pwrd-notify
+.SH DESCRIPTION
+.B pwrd-notify
+runs until stopped, showing a desktop notification when one of these starts
+to hold, or at start if it already does:
+.IP \(bu 2
+the firmware refuses a charger as too weak;
+.IP \(bu 2
+charger detection on the supported laptop falls back to sysfs, for example
+after a BIOS update, and can no longer tell USB-C alone from USB-C with the
+slim-tip charger. On other models sysfs is the normal mode, which is not
+reported.
+.PP
+It follows the properties of
+.BR pwrd (8)
+through their change signals and reads them again when pwrd restarts, so a
+condition is reported once, not again after a restart. Each kind of
+notification replaces its previous one.
+.PP
+It is meant to run as a systemd user service, which each user enables:
+.PP
+.EX
+systemctl \-\-user enable \-\-now pwrd-notify.service
+.EE
+.SH EXIT STATUS
+0 when stopped by SIGINT or SIGTERM, 1 on failure (no system or session bus,
+or the connection to the system bus lost), 2 on a usage error.
+.SH SEE ALSO
+.BR pwrctl (1),
+.BR pwrd (8)

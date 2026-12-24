@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: GPL-3.0-or-later
-.TH PWRCTL 1 2026-12-23 pwrd "User Commands"
+.TH PWRCTL 1 2026-12-24 pwrd "User Commands"
 .SH NAME
 pwrctl \- control the pwrd power control daemon
 .SH SYNOPSIS
@@ -25,8 +25,6 @@ pwrctl \- control the pwrd power control daemon
 .B pwrctl doctor
 .br
 .B pwrctl monitor
-.br
-.B pwrctl notify
 .br
 .B pwrctl help
 .SH DESCRIPTION
@@ -111,7 +109,9 @@ and the fix: power-profiles-daemon installed, its service masked and stopped,
 and
 .B powerprofilesctl
 present; pwrd.service enabled and running (or why it stopped);
-pwrd-notify.service enabled and running for the user; pwrd running the same
+the
+.BR pwrd-notify (1)
+user service enabled and running for the user; pwrd running the same
 build as pwrctl (after an upgrade, until pwrd is restarted, it doesn't, and the
 checks below are skipped); pwrd serving its own bus
 name and power-profiles-daemon's; charger detection reading the embedded
@@ -134,27 +134,6 @@ journal
 .RB ( "journalctl \-u pwrd" )
 has every step.
 .TP
-.B notify
-Run until stopped, showing a desktop notification when one of these starts
-to hold, or at start if it already does:
-.RS
-.IP \(bu 2
-the firmware refuses a charger as too weak;
-.IP \(bu 2
-charger detection on the supported laptop falls back to sysfs, for example
-after a BIOS update, and can no longer tell USB-C alone from USB-C with the
-slim-tip charger. On other models sysfs is the normal mode, which is not
-reported.
-.RE
-.IP
-It follows pwrd's properties through their change signals and reads them again
-when pwrd restarts, so a condition is reported once, not again after a
-restart. Each kind of notification replaces its previous one.
-The
-.B pwrd-notify
-user service runs it:
-.B systemctl \-\-user enable \-\-now pwrd-notify.service
-.TP
 .B help
 Show a summary of the commands.
 .SH EXIT STATUS
@@ -171,5 +150,6 @@ pwrctl config resolve
 .EE
 .SH SEE ALSO
 .BR pwrd (8),
+.BR pwrd-notify (1),
 .BR pwrd.toml (5),
 .BR powerprofilesctl (1)

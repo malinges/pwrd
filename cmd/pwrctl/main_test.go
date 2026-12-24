@@ -6,18 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
-	"github.com/malinges/pwrd/internal/bus"
+	"github.com/malinges/pwrd/internal/api/apitest"
 	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
@@ -25,31 +22,9 @@ import (
 
 func setup(t *testing.T, stdin string) (*client, *enginetest.Rig, *strings.Builder) {
 	t.Helper()
-	addr := bustest.Start(t)
-	bustest.StartPolkit(t, addr)
-	rig := enginetest.New(t, core.Balanced, core.SlimTip, core.Memory{})
-	rig.Start()
-	server := bustest.Connect(t, addr)
-	a, err := api.Export(server, rig.Engine, bus.Polkit{Conn: server}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Emits PropertiesChanged, as cmd/pwrd runs it.
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- a.Run(ctx, rig.Feed) }()
-	t.Cleanup(func() {
-		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("api: %v", err)
-		}
-	})
-	if _, err := server.RequestName(api.Name, dbus.NameFlagDoNotQueue); err != nil {
-		t.Fatal(err)
-	}
+	addr, rig := apitest.Start(t)
 	var out strings.Builder
-	conn := bustest.Connect(t, addr)
-	c := newClient(conn, strings.NewReader(stdin), &out, &out)
+	c := newClient(bustest.Connect(t, addr), strings.NewReader(stdin), &out, &out)
 	return &c, rig, &out
 }
 
@@ -269,7 +244,7 @@ func TestCauseText(t *testing.T) {
 
 func TestStatusDegraded(t *testing.T) {
 	c, _, _ := setup(t, "")
-	props, err := c.props(context.Background())
+	props, err := c.pwrd.Props(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,26 +257,5 @@ func TestStatusDegraded(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())
 		}
-	}
-}
-
-// stall is a method that doesn't answer until the test ends.
-type stall chan struct{}
-
-func (s stall) Wait() *dbus.Error { <-s; return nil }
-
-// A call gives up when its context does.
-func TestCallGivesUp(t *testing.T) {
-	c, _, _ := setup(t, "")
-	s := make(stall)
-	t.Cleanup(func() { close(s) })
-	if err := c.conn.Export(s, "/stall", "org.example.Stall"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	err := call(ctx, c.conn.Object(c.conn.Names()[0], "/stall"), "org.example.Stall.Wait").Err
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("err = %v, want the deadline", err)
 	}
 }

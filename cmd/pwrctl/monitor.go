@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/malinges/pwrd/internal/apiclient"
 )
 
 // aspect is one thing monitor reports: a line describing some properties,
@@ -26,13 +28,13 @@ type aspect struct {
 
 var aspects = []aspect{
 	{[]string{"SelectedProfile", "SelectionCause"}, func(p map[string]dbus.Variant) string {
-		return fmt.Sprintf("selected %v %s", p["SelectedProfile"].Value(), causeText(prop[map[string]dbus.Variant](p, "SelectionCause")))
+		return fmt.Sprintf("selected %v %s", p["SelectedProfile"].Value(), causeText(apiclient.Prop[map[string]dbus.Variant](p, "SelectionCause")))
 	}},
 	{[]string{"PlatformProfile"}, func(p map[string]dbus.Variant) string {
 		return fmt.Sprintf("firmware runs %v", p["PlatformProfile"].Value())
 	}},
 	{[]string{"AvailableProfiles"}, func(p map[string]dbus.Variant) string {
-		return "available: " + strings.Join(prop[[]string](p, "AvailableProfiles"), ", ")
+		return "available: " + strings.Join(apiclient.Prop[[]string](p, "AvailableProfiles"), ", ")
 	}},
 	{[]string{"PowerSource", "AdapterWatts", "ChargerRefused"}, func(p map[string]dbus.Variant) string {
 		return "power source: " + sourceText(p)
@@ -60,7 +62,7 @@ var aspects = []aspect{
 		return fmt.Sprintf("pwrd version: %v", p["Version"].Value())
 	}},
 	{[]string{"LastError"}, func(p map[string]dbus.Variant) string {
-		if e := prop[string](p, "LastError"); e != "" {
+		if e := apiclient.Prop[string](p, "LastError"); e != "" {
 			return "error: " + e
 		}
 		return "error: none"
@@ -112,7 +114,7 @@ func describe(before, after map[string]dbus.Variant) []string {
 }
 
 func holdTexts(props map[string]dbus.Variant) []string {
-	holds := prop[[]map[string]dbus.Variant](props, "Holds")
+	holds := apiclient.Prop[[]map[string]dbus.Variant](props, "Holds")
 	out := make([]string, 0, len(holds))
 	for _, h := range holds {
 		out = append(out, holdText(h))
@@ -128,7 +130,7 @@ type monitorState struct {
 	down  bool
 }
 
-// update returns the lines to print for what watch reported, and the new
+// update returns the lines to print for what Watch reported, and the new
 // state.
 func (s monitorState) update(props map[string]dbus.Variant, err error) ([]string, monitorState) {
 	if err != nil {
@@ -136,7 +138,7 @@ func (s monitorState) update(props map[string]dbus.Variant, err error) ([]string
 			return nil, s
 		}
 		s.down = true
-		if errors.Is(err, errNotRunning) {
+		if errors.Is(err, apiclient.ErrNotRunning) {
 			return []string{"pwrd not running"}, s
 		}
 		return []string{"pwrd unavailable: " + err.Error()}, s
@@ -154,14 +156,10 @@ func (s monitorState) update(props map[string]dbus.Variant, err error) ([]string
 func (c client) monitor() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	signals, err := subscribe(ctx, c.conn)
-	if err != nil {
-		return err
-	}
-	return watch(ctx, signals, c.props, c.printer())
+	return c.pwrd.Watch(ctx, c.printer())
 }
 
-// printer returns watch's update function for monitor: it prints each line
+// printer returns the update function for Watch: it prints each line
 // monitorState gives, with the time.
 func (c client) printer() func(map[string]dbus.Variant, error) {
 	var state monitorState

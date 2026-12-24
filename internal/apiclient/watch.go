@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package main
+package apiclient
 
 import (
 	"context"
@@ -31,21 +31,23 @@ func subscribe(ctx context.Context, conn *dbus.Conn) (<-chan *dbus.Signal, error
 	return signals, nil
 }
 
-// errNotRunning: nobody owns pwrd's bus name.
-var errNotRunning = errors.New("pwrd isn't running")
+// ErrNotRunning: nobody owns pwrd's bus name.
+var ErrNotRunning = errors.New("pwrd isn't running")
 
-// noOwner reports whether err is the bus saying a name has no owner.
-func noOwner(err error) bool {
-	var de dbus.Error
-	return errors.As(err, &de) && (de.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" ||
-		de.Name == "org.freedesktop.DBus.Error.ServiceUnknown")
+// Watch calls update with pwrd's properties, read at start and again after
+// every signal that they may have changed, or with why they couldn't be read:
+// ErrNotRunning, or the read's error. It returns when ctx is done.
+func (c Client) Watch(ctx context.Context, update func(map[string]dbus.Variant, error)) error {
+	signals, err := subscribe(ctx, c.conn)
+	if err != nil {
+		return err
+	}
+	return watch(ctx, signals, c.Props, update)
 }
 
-// watch calls update with pwrd's properties, read at start and again after
-// every signal, or with why they couldn't be read: errNotRunning, or the
-// read's error. A signal only says that something changed: its content is
-// ignored, so a lost, duplicated or reordered signal, or a failed read,
-// is made good by the next one. It returns when ctx is done.
+// watch is Watch's loop. A signal only says that something changed: its
+// content is ignored, so a lost, duplicated or reordered signal, or a failed
+// read, is made good by the next one.
 func watch(ctx context.Context, signals <-chan *dbus.Signal, read func(context.Context) (map[string]dbus.Variant, error), update func(map[string]dbus.Variant, error)) error {
 	refresh := func() {
 		props, err := read(ctx)
@@ -53,8 +55,8 @@ func watch(ctx context.Context, signals <-chan *dbus.Signal, read func(context.C
 			return // stopping, so a failed read isn't news
 		}
 		switch {
-		case noOwner(err):
-			err = errNotRunning
+		case NoOwner(err):
+			err = ErrNotRunning
 		case err != nil:
 			err = fmt.Errorf("read pwrd's properties: %w", err)
 		}

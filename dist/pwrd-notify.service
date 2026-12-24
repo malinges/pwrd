@@ -4,12 +4,12 @@
 # "systemctl --user enable --now pwrd-notify".
 [Unit]
 Description=pwrd desktop notifications
-Documentation=man:pwrctl(1)
+Documentation=man:pwrd-notify(1)
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=/usr/bin/pwrctl notify
+ExecStart=/usr/bin/pwrd-notify
 # 5 s apart, restarts never reach systemd's start limit.
 Restart=on-failure
 RestartSec=5s

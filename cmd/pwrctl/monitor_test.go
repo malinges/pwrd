@@ -14,6 +14,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/apiclient"
 	"github.com/malinges/pwrd/internal/core"
 )
 
@@ -38,7 +39,7 @@ func withoutKey(props map[string]dbus.Variant, key string) map[string]dbus.Varia
 
 func TestDescribe(t *testing.T) {
 	c, _, _ := setup(t, "")
-	start, err := c.props(context.Background())
+	start, err := c.pwrd.Props(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestMonitorState(t *testing.T) {
 		{"still not", nil, errors.New("no owner"), nil},
 		{"appears", a, nil, []string{"pwrd started", "FutureThing: a"}},
 		{"changes", b, nil, []string{"FutureThing: b"}},
-		{"stops", nil, errNotRunning, []string{"pwrd not running"}},
+		{"stops", nil, apiclient.ErrNotRunning, []string{"pwrd not running"}},
 		{"restarts unchanged", b, nil, []string{"pwrd started"}},
 	}
 	var s monitorState
@@ -147,13 +148,9 @@ func TestMonitor(t *testing.T) {
 	c, rig, _ := setup(t, "")
 	out := make(lines, 64)
 	c.stdout = out
-	signals, err := subscribe(context.Background(), c.conn)
-	if err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- watch(ctx, signals, c.props, c.printer()) }()
+	go func() { done <- c.pwrd.Watch(ctx, c.printer()) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

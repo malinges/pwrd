@@ -12,6 +12,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/apiclient"
 	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/dbusapi"
 	"github.com/malinges/pwrd/internal/store"
@@ -125,7 +126,7 @@ func diagnose(f facts) []finding {
 		add(levelOK, "%s (user) is enabled and running", notifyUnit)
 	}
 
-	running := prop[string](f.props, "Version")
+	running := apiclient.Prop[string](f.props, "Version")
 	switch {
 	case f.props == nil:
 		add(levelSkip, "bus names, charger detection and CPU control not checked: %v", f.propsErr)
@@ -147,7 +148,7 @@ func diagnose(f facts) []finding {
 			add(levelFail, "%s is invalid: %v", f.configPath, err)
 		} else if f.props == nil {
 			add(levelOK, "%s is valid", f.configPath)
-		} else if prop[string](f.props, "ConfigRevision") != config.Revision(f.config) {
+		} else if apiclient.Prop[string](f.props, "ConfigRevision") != config.Revision(f.config) {
 			add(levelWarn, "%s was edited since pwrd loaded it, so pwrd runs the old one and refuses config changes: sudo systemctl restart %s", f.configPath, pwrdUnit)
 		} else {
 			add(levelOK, "%s is valid and loaded", f.configPath)
@@ -187,8 +188,8 @@ func diagnosePwrd(f facts) []finding {
 		}
 	}
 
-	s := func(k string) string { return prop[string](f.props, k) }
-	switch why, bad := degraded(f.props); {
+	s := func(k string) string { return apiclient.Prop[string](f.props, k) }
+	switch why, bad := apiclient.DetectionDegraded(f.props); {
 	case bad:
 		add(levelFail, "charger detection is degraded: %s", why)
 	case s("PowerSourceDetection") == "ec":
@@ -226,7 +227,7 @@ func (c client) gather(user *dbus.Conn, userErr error, configPath string) facts 
 	_, err := exec.LookPath("powerprofilesctl")
 	f.powerprofilesctl = err == nil
 	f.owners, f.ownersErr = owners(ctx, c.conn, api.Name, dbusapi.UPower, dbusapi.Hadess)
-	f.props, f.propsErr = c.props(ctx)
+	f.props, f.propsErr = c.pwrd.Props(ctx)
 	f.config, f.configErr = os.ReadFile(f.configPath)
 	return f
 }
@@ -236,7 +237,7 @@ func (c client) gather(user *dbus.Conn, userErr error, configPath string) facts 
 func unit(ctx context.Context, conn *dbus.Conn, name string) unitState {
 	var path dbus.ObjectPath
 	sd := conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
-	if err := call(ctx, sd, "org.freedesktop.systemd1.Manager.LoadUnit", name).Store(&path); err != nil {
+	if err := apiclient.Call(ctx, sd, "org.freedesktop.systemd1.Manager.LoadUnit", name).Store(&path); err != nil {
 		return unitState{err: err}
 	}
 	obj := conn.Object("org.freedesktop.systemd1", path)
@@ -244,7 +245,7 @@ func unit(ctx context.Context, conn *dbus.Conn, name string) unitState {
 	var errs []error
 	get := func(iface, prop string, into any) {
 		var v dbus.Variant
-		err := call(ctx, obj, "org.freedesktop.DBus.Properties.Get", iface, prop).Store(&v)
+		err := apiclient.Call(ctx, obj, "org.freedesktop.DBus.Properties.Get", iface, prop).Store(&v)
 		if err == nil {
 			err = v.Store(into)
 		}
@@ -264,8 +265,8 @@ func owners(ctx context.Context, conn *dbus.Conn, names ...string) (map[string]s
 	out := map[string]string{}
 	for _, name := range names {
 		var owner string
-		err := call(ctx, conn.BusObject(), "org.freedesktop.DBus.GetNameOwner", name).Store(&owner)
-		if noOwner(err) {
+		err := apiclient.Call(ctx, conn.BusObject(), "org.freedesktop.DBus.GetNameOwner", name).Store(&owner)
+		if apiclient.NoOwner(err) {
 			err = nil
 		}
 		if err != nil {

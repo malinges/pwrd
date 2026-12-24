@@ -1,23 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Command pwrd-notify shows a desktop notification when the firmware refuses
+// a charger or charger detection degrades. It is meant for a systemd user unit.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
+	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/malinges/pwrd/internal/apiclient"
 )
+
+func main() {
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: pwrd-notify\nShows desktop notifications about pwrd until stopped; see pwrd-notify(1).")
+	}
+	flag.Parse()
+	if flag.NArg() > 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := connectAndRun(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "pwrd-notify:", err)
+		os.Exit(1)
+	}
+}
+
+func connectAndRun(ctx context.Context) error {
+	system, err := dbus.ConnectSystemBus()
+	if err != nil {
+		return fmt.Errorf("system bus: %w", err)
+	}
+	defer system.Close()
+	session, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return fmt.Errorf("session bus: %w", err)
+	}
+	defer session.Close()
+	return run(ctx, system, session, os.Stderr)
+}
+
+// run shows a desktop notification each time one of the alerts starts to
+// hold, until ctx is done.
+func run(ctx context.Context, system, session *dbus.Conn, stderr io.Writer) error {
+	return apiclient.New(system).Watch(ctx, alerter(newDesktopNotifier(session).show, stderr))
+}
 
 // note is one desktop notification.
 type note struct {
 	Summary, Icon, Body string
 }
 
-// alerts are the conditions pwrctl notify tells the user about, each
+// alerts are the conditions pwrd-notify tells the user about, each
 // derived from pwrd's properties and returning its notification while it
 // holds. Each has its own notification.
 var alerts = []func(props map[string]dbus.Variant) (note, bool){
@@ -30,42 +74,11 @@ func chargerRefused(props map[string]dbus.Variant) (note, bool) {
 		Summary: "Charger refused",
 		Icon:    "battery-caution",
 		Body:    "The connected USB-C charger is too weak: the laptop runs on battery.",
-	}, prop[bool](props, "ChargerRefused")
+	}, apiclient.Prop[bool](props, "ChargerRefused")
 }
-
-// degradedDetection explains each fallback reason that means something is
-// wrong on the supported laptop. dmi-mismatch isn't one: on another model,
-// fallback detection is the normal mode.
-var degradedDetection = map[string]string{
-	"dsdt-changed":        "The BIOS changed, so the embedded controller's charger fields need checking again.",
-	"module-not-loaded":   "The ec_sys module isn't loaded (modprobe@ec_sys.service).",
-	"debugfs-unavailable": "debugfs isn't mounted, so the embedded controller can't be read.",
-	"lockdown":            "Kernel lockdown blocks reading the embedded controller.",
-	"read-error":          "The embedded controller can't be read.",
-}
-
-// degraded explains why charger detection is degraded, and false if it
-// isn't.
-func degraded(props map[string]dbus.Variant) (string, bool) {
-	if prop[string](props, "PowerSourceDetection") != "fallback" {
-		return "", false
-	}
-	reason := prop[string](props, "PowerSourceDetectionReason")
-	if reason == "dmi-mismatch" {
-		return "", false
-	}
-	why, ok := degradedDetection[reason]
-	if !ok {
-		why = fmt.Sprintf("Detection fell back to sysfs (%s).", reason)
-	}
-	return why + " " + fallbackCost, true
-}
-
-// fallbackCost is what fallback detection costs on the supported laptop.
-const fallbackCost = "pwrd can't tell USB-C alone from USB-C with the slim-tip charger, so its CPU settings may not match the mode the firmware runs."
 
 func detectionDegraded(props map[string]dbus.Variant) (note, bool) {
-	why, on := degraded(props)
+	why, on := apiclient.DetectionDegraded(props)
 	return note{Summary: "Charger detection degraded", Icon: "dialog-warning", Body: why}, on
 }
 
@@ -91,36 +104,15 @@ func (s alertState) update(props map[string]dbus.Variant) ([]note, alertState) {
 	return show, next
 }
 
-// notify runs until interrupted, showing a desktop notification each time
-// one of the alerts starts to hold. It is meant for a systemd user unit.
-func (c client) notify() error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	show := c.notifier
-	if show == nil {
-		session, err := dbus.ConnectSessionBus()
-		if err != nil {
-			return fmt.Errorf("session bus: %w", err)
-		}
-		defer session.Close()
-		show = newDesktopNotifier(session).show
-	}
-	signals, err := subscribe(ctx, c.conn)
-	if err != nil {
-		return err
-	}
-	return watch(ctx, signals, c.props, c.alerter(show))
-}
-
-// alerter returns watch's update function for notify: it shows the alerts'
+// alerter returns the update function for Watch: it shows the alerts'
 // notifications as they change. The state survives pwrd restarts, so a
 // restart doesn't notify twice for the same condition.
-func (c client) alerter(show func(note) error) func(map[string]dbus.Variant, error) {
+func alerter(show func(note) error, stderr io.Writer) func(map[string]dbus.Variant, error) {
 	var state alertState
 	return func(props map[string]dbus.Variant, err error) {
 		if err != nil {
-			if !errors.Is(err, errNotRunning) {
-				fmt.Fprintln(c.stderr, "pwrctl:", err)
+			if !errors.Is(err, apiclient.ErrNotRunning) {
+				fmt.Fprintln(stderr, "pwrd-notify:", err)
 			}
 			return
 		}
@@ -128,7 +120,7 @@ func (c client) alerter(show func(note) error) func(map[string]dbus.Variant, err
 		notes, state = state.update(props)
 		for _, n := range notes {
 			if err := show(n); err != nil {
-				fmt.Fprintln(c.stderr, "pwrctl: notification:", err)
+				fmt.Fprintln(stderr, "pwrd-notify: notification:", err)
 			}
 		}
 	}
@@ -152,7 +144,7 @@ func newDesktopNotifier(session *dbus.Conn) *desktopNotifier {
 func (n *desktopNotifier) show(nt note) error {
 	hints := map[string]dbus.Variant{"urgency": dbus.MakeVariant(byte(1))}
 	var id uint32
-	err := call(context.Background(), n.obj, "org.freedesktop.Notifications.Notify",
+	err := apiclient.Call(context.Background(), n.obj, "org.freedesktop.Notifications.Notify",
 		"pwrd", n.ids[nt.Summary], nt.Icon, nt.Summary, nt.Body,
 		[]string{}, hints, int32(-1)).Store(&id)
 	if err == nil {

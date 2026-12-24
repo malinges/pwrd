@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package main
+package apiclient
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/bus/bustest"
 )
 
 type reading struct {
@@ -33,7 +33,7 @@ func TestWatch(t *testing.T) {
 	}{
 		{"read fails", reading{nil, timeout}, reading{nil, timeout}},
 		{"next signal recovers", reading{a, nil}, reading{a, nil}},
-		{"pwrd gone", reading{nil, gone}, reading{nil, errNotRunning}},
+		{"pwrd gone", reading{nil, gone}, reading{nil, ErrNotRunning}},
 		{"pwrd back", reading{b, nil}, reading{b, nil}},
 	}
 	synctest.Test(t, func(t *testing.T) {
@@ -61,18 +61,17 @@ func TestWatch(t *testing.T) {
 	})
 }
 
-// Over the bus, reading a name nobody owns is errNotRunning.
+// On a bus without pwrd, Watch reports ErrNotRunning.
 func TestWatchNotRunning(t *testing.T) {
-	c, _, _ := setup(t, "")
-	c.obj = c.conn.Object("io.github.malinges.Absent", api.Path)
+	c := New(bustest.Connect(t, bustest.Start(t)))
 	ctx, cancel := context.WithCancel(context.Background())
 	var got error
 	update := func(_ map[string]dbus.Variant, err error) { got = err; cancel() }
-	if err := watch(ctx, nil, c.props, update); err != nil {
+	if err := c.Watch(ctx, update); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(got, errNotRunning) {
-		t.Errorf("got %v, want %v", got, errNotRunning)
+	if !errors.Is(got, ErrNotRunning) {
+		t.Errorf("got %v, want %v", got, ErrNotRunning)
 	}
 }
 
