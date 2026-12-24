@@ -175,3 +175,11 @@ func FuzzDecodeEC(f *testing.F) {
 		}
 	})
 }
+
+func TestUnreadableDSDTIsReadError(t *testing.T) {
+	s, root := newRoot(t, "slim-tip", "1")
+	os.Remove(filepath.Join(root, dsdt))
+	if r, _ := s.Read(); r.Reason != engine.ReasonReadError {
+		t.Errorf("%+v", r)
+	}
+}

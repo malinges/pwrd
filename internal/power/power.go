@@ -109,7 +109,7 @@ func (s *Source) checkModel() engine.FallbackReason {
 	table, err := os.ReadFile(s.path(dsdt))
 	if err != nil {
 		// Unreadable (not root?): retry next time, without caching.
-		return engine.ReasonDSDTChanged
+		return engine.ReasonReadError
 	}
 	sum := sha256.Sum256(table)
 	s.guard, s.guarded = engine.ReasonOK, true
