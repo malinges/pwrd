@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Like ppd's actions: the person at the laptop needs no password, inactive
+     and remote sessions are refused. Nothing reachable here can damage the
+     machine. -->
+<policyconfig>
+  <vendor>pwrd</vendor>
+  <vendor_url>https://github.com/malinges/pwrd</vendor_url>
+
+  <action id="io.github.malinges.Pwrd.set-profile">
+    <description>Select the platform profile</description>
+    <message>Privileges are required to select the platform profile.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="io.github.malinges.Pwrd.override">
+    <description>Set temporary CPU settings</description>
+    <message>Privileges are required to set temporary CPU settings.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <action id="io.github.malinges.Pwrd.configure">
+    <description>Change the power control configuration</description>
+    <message>Privileges are required to change the power control configuration.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

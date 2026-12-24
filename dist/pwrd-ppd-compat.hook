@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# After a power-profiles-daemon upgrade, check that pwrd's mirror still
+# matches it. It warns and never blocks.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = power-profiles-daemon
+
+[Action]
+Description = Checking pwrd's compatibility with power-profiles-daemon...
+When = PostTransaction
+Exec = /usr/lib/pwrd/ppd-compat-check

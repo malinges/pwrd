@@ -177,7 +177,8 @@
 
 ## Packaging and deployment
 - **No cgo.** Every dependency is pure Go: godbus, x/sys (inotify, netlink), slog-journal, plain file reads and the stdlib. The Makefile builds with `CGO_ENABLED=0`, giving static binaries with no libc dependency. Only the `-race` test target enables cgo, because the race detector needs it on Linux. *Why:* releases don't depend on the system's C toolchain or libraries.
-- PKGBUILD in the repo. It installs the binaries, `pwrd.service`, the bus policy and polkit files for our own name, and the pacman hook.
+- PKGBUILD in `dist/arch/`, built by `make package` from the committed HEAD (a git clone), with makepkg's directories in `.build/`. It installs the binaries, `pwrd.service`, the bus policy and polkit files for our own name, the interface XML in `/usr/share/dbus-1/interfaces/`, and the pacman hook. *Why a clone:* the package is exactly a commit, and makepkg's unreadable `pkg/` directory stays out of the Go module tree.
+- `pwrd.service` also has `Conflicts=power-profiles-daemon.service`. *Why:* starting either stops the other, on top of pwrd refusing to start while ppd owns its names.
 - **The ppd package stays installed, with `power-profiles-daemon.service` masked.**
   - *Why:* it provides `powerprofilesctl`, which game-performance calls, plus the bus policy and polkit files for ppd's names that the mirror relies on.
   - Arch's tuned-ppd instead conflicts with ppd, ships those files itself and doesn't ship powerprofilesctl. That would break game-performance.
@@ -193,12 +194,12 @@
   - `ProtectKernelTunables=yes` is on.
   - **Verified on 2026-12-23** with a transient unit using these exact settings: uid 0 with `CapEff=0`; policy files and the legacy profile writable; global boost, the class profile file, THP, `/proc/sys` and `/etc` blocked; EC and DSDT readable; `/home` hidden.
   - **Event delivery verified on 2026-12-23** under `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` and `IPAddressDeny=any`: profile inotify events from Fn+Q and kernel power_supply uevents from plugging and unplugging all arrived inside the sandbox.
-  - An integration test repeats this check against the installed unit, and `systemd-analyze security pwrd` is the final review.
+  - `test/sandbox.sh` (`make test-integration`, as root) repeats this check with the sandbox settings read from `dist/pwrd.service`, and `systemd-analyze security pwrd` is the final review.
 - `pwrd.service`, aligned with tuned-ppd:
   - `Type=dbus` with `BusName=io.github.malinges.Pwrd`;
   - `Before=multi-user.target display-manager.target`, so the API is up before the desktop starts;
   - `WantedBy=multi-user.target`.
-- **pacman hook on ppd upgrades:** it runs the introspection diff and the differential scenarios against the new ppd binary on a private bus, plus the real powerprofilesctl against pwrd. It warns and doesn't block. *Why:* any API change upstream is flagged automatically, so there's no manual code review on each release.
+- **pacman hook on ppd upgrades:** it runs the introspection diff and the differential scenarios against the new ppd binary on a private bus, plus the real powerprofilesctl against pwrd. It warns and doesn't block. The package ships the mirror's compiled tests (`go test -c ./internal/mirror`) as `/usr/lib/pwrd/ppd-compat.test`, and the hook runs `TestIntrospection`, `TestDifferential` and `TestPowerprofilesctl` from it as `nobody`. *Why:* the check is exactly the test suite, with no second copy of the scenarios; as `nobody`, ppd under test can't change the system even if a path escaped its fake sysfs. *Why:* any API change upstream is flagged automatically, so there's no manual code review on each release.
 
 ## Testing
 1. Compatibility spec `docs/ppd-compat.md`: each rule cites its ppd 0.30 source line and has a test ID. The deviations are listed.

@@ -2,7 +2,7 @@
 GO    ?= go
 TOOLS := -modfile=tools.mod
 
-.PHONY: build test test-race lint clean
+.PHONY: build test test-race lint test-integration package clean
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -o bin/ ./cmd/...
@@ -18,5 +18,15 @@ lint:
 	$(GO) vet ./...
 	$(GO) tool $(TOOLS) staticcheck ./...
 
+# Checks the systemd sandbox of dist/pwrd.service on this machine (needs root).
+test-integration:
+	pkexec $(CURDIR)/test/sandbox.sh
+
+# The Arch package, from the committed HEAD, built in .build/ (which go ./...
+# ignores) from a copy of dist/arch.
+package:
+	mkdir -p .build && cp dist/arch/PKGBUILD dist/arch/pwrd.install .build/
+	cd .build && makepkg -f
+
 clean:
-	rm -rf bin/
+	rm -rf bin/ .build/

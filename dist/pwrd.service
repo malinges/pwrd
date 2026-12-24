@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Power control daemon
+Documentation=https://github.com/malinges/pwrd
+# The EC power source is read through ec_sys's debugfs file, which plain
+# access can't autoload; pwrd itself never loads modules.
+Wants=modprobe@ec_sys.service
+After=modprobe@ec_sys.service
+# pwrd serves ppd's D-Bus names; the two can't run together.
+Conflicts=power-profiles-daemon.service
+Before=multi-user.target display-manager.target
+
+[Service]
+Type=dbus
+BusName=io.github.malinges.Pwrd
+ExecStart=/usr/bin/pwrd
+Restart=on-failure
+
+ConfigurationDirectory=pwrd
+StateDirectory=pwrd
+
+# Writable, and nothing else.
+ProtectSystem=strict
+ReadWritePaths=/etc/pwrd
+ReadWritePaths=/sys/devices/system/cpu/cpufreq
+ReadOnlyPaths=/sys/devices/system/cpu/cpufreq/boost
+ReadWritePaths=/sys/firmware/acpi/platform_profile
+ProtectKernelTunables=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+
+# uid 0 only to write root-owned sysfs files, which needs no capability.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+
+# D-Bus and the journal over AF_UNIX, uevents over AF_NETLINK.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

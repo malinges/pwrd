@@ -4,3 +4,6 @@
 # Raw hardware measurements: contain device serial numbers and Lenovo firmware (DSDT).
 # Tests use minimal fixtures derived from them instead.
 /testdata/raw/
+
+# make package (makepkg build and output directories)
+/.build/

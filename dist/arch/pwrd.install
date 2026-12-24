@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+post_install() {
+	cat <<'MSG'
+pwrd is installed but not enabled. It replaces power-profiles-daemon, which
+must stay installed but masked:
+  systemctl disable --now power-profiles-daemon.service
+  systemctl mask power-profiles-daemon.service
+  systemctl enable --now pwrd.service
+MSG
+}
