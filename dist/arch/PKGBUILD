@@ -41,6 +41,7 @@ package() {
 	install -Dm755 "$srcdir/bin/pwrd" "$pkgdir/usr/bin/pwrd"
 	install -Dm755 "$srcdir/bin/pwrctl" "$pkgdir/usr/bin/pwrctl"
 	install -Dm644 dist/pwrd.service "$pkgdir/usr/lib/systemd/system/pwrd.service"
+	install -Dm644 dist/pwrd-notify.service "$pkgdir/usr/lib/systemd/user/pwrd-notify.service"
 	install -Dm644 dist/io.github.malinges.Pwrd.conf "$pkgdir/usr/share/dbus-1/system.d/io.github.malinges.Pwrd.conf"
 	install -Dm644 dist/io.github.malinges.Pwrd.policy "$pkgdir/usr/share/polkit-1/actions/io.github.malinges.Pwrd.policy"
 	install -Dm644 internal/dbusapi/io.github.malinges.Pwrd1.xml "$pkgdir/usr/share/dbus-1/interfaces/io.github.malinges.Pwrd1.xml"

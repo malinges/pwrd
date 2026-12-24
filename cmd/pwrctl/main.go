@@ -35,6 +35,9 @@ commands:
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
+  notify                     show a desktop notification each time the firmware
+                             refuses a charger; runs until stopped (for the
+                             pwrd-notify user service)
   help                       show this help
 `
 
@@ -44,7 +47,7 @@ func main() {
 		fail(err)
 	}
 	defer conn.Close()
-	c := client{obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(os.Stdin), stdout: os.Stdout, stderr: os.Stderr}
+	c := client{conn: conn, obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(os.Stdin), stdout: os.Stdout, stderr: os.Stderr}
 	if err := c.run(os.Args[1:]); err != nil {
 		fail(err)
 	}
@@ -62,12 +65,15 @@ func fail(err error) {
 var errUsage = errors.New("usage")
 
 type client struct {
+	conn   *dbus.Conn
 	obj    dbus.BusObject
 	stdin  *bufio.Reader
 	stdout io.Writer
 	stderr io.Writer
 	// editor overrides $VISUAL and $EDITOR, for tests.
 	editor func(path string) error
+	// notifier overrides the desktop notification, for tests.
+	notifier func() error
 }
 
 func (c client) run(args []string) error {
@@ -75,6 +81,8 @@ func (c client) run(args []string) error {
 		return c.status()
 	}
 	switch cmd, rest := args[0], args[1:]; {
+	case cmd == "notify" && len(rest) == 0:
+		return c.notify()
 	case cmd == "help" && len(rest) == 0:
 		_, err := fmt.Fprint(c.stdout, usage)
 		return err

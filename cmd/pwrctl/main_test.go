@@ -28,14 +28,26 @@ func setup(t *testing.T, stdin string) (*client, *enginetest.Rig, *strings.Build
 	rig := enginetest.New(t, core.Balanced, core.SlimTip, core.Memory{})
 	rig.Start()
 	server := bustest.Connect(t, addr)
-	if _, err := api.Export(server, rig.Engine, bus.Polkit{Conn: server}, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+	a, err := api.Export(server, rig.Engine, bus.Polkit{Conn: server}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
 		t.Fatal(err)
 	}
+	// Emits PropertiesChanged, as cmd/pwrd runs it.
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx, rig.Feed) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("api: %v", err)
+		}
+	})
 	if _, err := server.RequestName(api.Name, dbus.NameFlagDoNotQueue); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	c := &client{obj: bustest.Connect(t, addr).Object(api.Name, api.Path),
+	conn := bustest.Connect(t, addr)
+	c := &client{conn: conn, obj: conn.Object(api.Name, api.Path),
 		stdin: bufio.NewReader(strings.NewReader(stdin)), stdout: &out, stderr: &out}
 	return c, rig, &out
 }

@@ -22,6 +22,8 @@ pwrctl \- control the pwrd power control daemon
 .br
 .B pwrctl config edit
 .br
+.B pwrctl notify
+.br
 .B pwrctl help
 .SH DESCRIPTION
 .B pwrctl
@@ -90,6 +92,17 @@ On exit it is validated, saved as written and applied. If it is invalid,
 pwrctl shows why and offers to edit again. If someone else changed the
 configuration meanwhile, nothing is saved and the edit is kept in a
 temporary file.
+.TP
+.B notify
+Run until stopped, showing a desktop notification each time the firmware
+refuses a charger as too weak, and once at start if one is already refused.
+It follows pwrd's
+.B ChargerRefused
+property through its change signals and reads it again when pwrd restarts.
+The
+.B pwrd-notify
+user service runs it:
+.B systemctl \-\-user enable \-\-now pwrd-notify.service
 .TP
 .B help
 Show a summary of the commands.

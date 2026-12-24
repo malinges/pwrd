@@ -9,5 +9,8 @@ Conflicts= with pwrd cancels pwrd's start.
   systemctl enable --now pwrd.service
 To try pwrd until the next reboot only, use "mask --runtime" and
 "start" instead.
+For a desktop notification when the firmware refuses a charger, each user
+enables:
+  systemctl --user enable --now pwrd-notify.service
 MSG
 }

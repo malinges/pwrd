@@ -81,6 +81,7 @@
 - **Allowed modes:** the slim-tip charger allows all of them. USB-C and battery allow only low-power and balanced.
 - **Sources:** `battery`, `usb-c` and `slim-tip` (with or without USB-C). A USB-C charger the firmware refuses is `battery`. *Why:* the firmware runs exactly as on battery, so a separate source could only add config tables and memories that must agree with battery's, and plugging a useless charger would count as a source change.
 - **`ChargerRefused`** is a separate fact, true on battery while a refused charger is plugged in, debounced with the source. It changes nothing pwrd decides; pwrd reports it on D-Bus so the user can be told.
+  - **`pwrctl notify`**, run by the `pwrd-notify` systemd user unit, shows a desktop notification each time it becomes true, and once at start if it already is. *Why a user-session agent:* a root daemon shouldn't talk to the session directly. *Why a property, not an event signal:* an event is lost while no agent runs (before login, during a restart); a state can always be read again. The agent subscribes to `PropertiesChanged` before its first read, turns the state into an edge itself, and re-reads when pwrd's name changes owner, so nothing is polled and nothing is missed. Each notification replaces the previous one.
 - **Running profile = selected profile if allowed on the current source, otherwise balanced.** This is a pure core function that mirrors the firmware.
   - *Why:* the profile file only shows the selection, and nothing else reports what the firmware is actually running.
   - The CPU mapping is applied to the running profile. *Why:* on battery with custom selected, the firmware runs balanced, so balanced CPU settings are the ones that match.
@@ -185,7 +186,7 @@
 
 ## Packaging and deployment
 - **No cgo.** Every dependency is pure Go: godbus, x/sys (inotify, netlink), slog-journal, plain file reads and the stdlib. The Makefile builds with `CGO_ENABLED=0`, giving static binaries with no libc dependency. Only the `-race` test target enables cgo, because the race detector needs it on Linux. *Why:* releases don't depend on the system's C toolchain or libraries.
-- PKGBUILD in `dist/arch/`, built by `make package` from the committed HEAD (a git clone), with makepkg's directories in `.build/`. It installs the binaries, `pwrd.service`, the bus policy and polkit files for our own name, the interface XML in `/usr/share/dbus-1/interfaces/`, and the pacman hook. *Why a clone:* the package is exactly a commit, and makepkg's unreadable `pkg/` directory stays out of the Go module tree.
+- PKGBUILD in `dist/arch/`, built by `make package` from the committed HEAD (a git clone), with makepkg's directories in `.build/`. It installs the binaries, `pwrd.service`, the `pwrd-notify.service` user unit (enabled by each user), `/etc/pwrd/pwrd.toml`, the bus policy and polkit files for our own name, the interface XML in `/usr/share/dbus-1/interfaces/`, and the pacman hook. *Why a clone:* the package is exactly a commit, and makepkg's unreadable `pkg/` directory stays out of the Go module tree.
 - `pwrd.service` also has `Conflicts=power-profiles-daemon.service`. *Why:* starting either stops the other, on top of pwrd refusing to start while ppd owns its names. Masking ppd is therefore required, and comes before starting pwrd: unmasked, ppd is D-Bus activated as soon as a client (Noctalia) calls its name, and its start cancels pwrd's start job. A trial uses `systemctl mask --runtime`, which a reboot undoes.
 - **The ppd package stays installed, with `power-profiles-daemon.service` masked.**
   - *Why:* it provides `powerprofilesctl`, which game-performance calls, plus the bus policy and polkit files for ppd's names that the mirror relies on.
@@ -270,7 +271,6 @@
 
 ## Deferred
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
-- A notification when the charger is too weak (`APTS`=3). pwrd emits a signal, and a small user-session agent shows the desktop notification, because a root daemon shouldn't talk to the session directly.
 - Report the live CPU limits (STAPM, fast, slow, Tctl) from the SMU PM table, as an optional adapter when `ryzen_smu` (out-of-tree) is loaded.
 - Re-apply user CPU limits (ryzenadj-style) after charger and mode changes, because the firmware overwrites them. This would need SMU write access, which goes beyond pwrd's current zero-capability sandbox and needs its own design.
 - Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: outside custom and max-power, the firmware may override them, the way it re-applies its own limits on every charger change.
