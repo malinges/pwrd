@@ -5,8 +5,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -92,6 +94,7 @@ func TestStatusProperties(t *testing.T) {
 	for name, want := range map[string]any{
 		"PlatformProfile":            "balanced",
 		"SelectedProfile":            "custom",
+		"SelectionCause":             map[string]dbus.Variant{"Kind": dbus.MakeVariant("startup")},
 		"AvailableProfiles":          []string{"low-power", "balanced"},
 		"PowerSource":                "usb-c",
 		"PowerSourceDetection":       "ec",
@@ -119,6 +122,11 @@ func TestSetProfile(t *testing.T) {
 	}
 	if got := e.rig.Profile.Get(); got != core.MaxPower {
 		t.Errorf("file = %v", got)
+	}
+	cause := e.get("SelectionCause").(map[string]dbus.Variant)
+	if cause["Kind"].Value() != "call" || cause["Interface"].Value() != Iface ||
+		!strings.HasSuffix(cause["Client"].Value().(string), fmt.Sprintf("[%d]", os.Getpid())) {
+		t.Errorf("SelectionCause = %v, want a call from this process", cause)
 	}
 	wantErr(t, e.call("SetProfile", "turbo").Err, bus.ErrInvalidArgs)
 	e.polkit.Allow()

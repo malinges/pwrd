@@ -56,6 +56,12 @@
     <property type="s" name="PlatformProfile" access="read"/>
     <!-- The last manual selection. -->
     <property type="s" name="SelectedProfile" access="read"/>
+    <!-- What made SelectedProfile: Kind is "startup" (the firmware's mode, kept when pwrd started),
+         "remembered" (the profile remembered for the power source, restored at startup or on a source change),
+         "external" (the profile file changed outside pwrd: Fn+Q or another program) or "call" (a D-Bus call).
+         For "call", Interface is the D-Bus interface it came through (this one, or one of ppd's) and Client
+         describes the caller for people, as "name[pid]". -->
+    <property type="a{sv}" name="SelectionCause" access="read"/>
     <!-- Profiles the current source lets the firmware run. -->
     <property type="as" name="AvailableProfiles" access="read"/>
     <property type="s" name="PowerSource" access="read"/>

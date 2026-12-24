@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -75,7 +76,8 @@ func TestSetAndStatus(t *testing.T) {
 	if err := run(c, []string{"status"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"profile:   custom (selected custom)", "source:    slim-tip (detected by ec)",
+	self := fmt.Sprintf("pwrctl.test[%d] through %s)", os.Getpid(), api.Iface)
+	for _, want := range []string{"profile:   custom (selected custom by " + self, "source:    slim-tip (detected by ec)",
 		"cpu:       governor=performance epp=performance boost=false", "override:  epp=performance boost=false (active)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -218,6 +220,25 @@ func TestConfigEditUnchanged(t *testing.T) {
 	}
 	if _, configs := rig.Store.Saved(); len(configs) != 0 {
 		t.Error("saved")
+	}
+}
+
+func TestCauseText(t *testing.T) {
+	v := func(s string) dbus.Variant { return dbus.MakeVariant(s) }
+	for _, tc := range []struct {
+		cause map[string]dbus.Variant
+		want  string
+	}{
+		{map[string]dbus.Variant{"Kind": v("startup")}, "when pwrd started, as the firmware had it"},
+		{map[string]dbus.Variant{"Kind": v("remembered")}, "as remembered for the power source"},
+		{map[string]dbus.Variant{"Kind": v("external")}, "by Fn+Q or another program"},
+		{map[string]dbus.Variant{"Kind": v("call"), "Interface": v("org.freedesktop.UPower.PowerProfiles"), "Client": v("noctalia[42]")},
+			"by noctalia[42] through org.freedesktop.UPower.PowerProfiles"},
+		{map[string]dbus.Variant{"Kind": v("future")}, "by future"},
+	} {
+		if got := causeText(tc.cause); got != tc.want {
+			t.Errorf("causeText(%v) = %q, want %q", tc.cause, got, tc.want)
+		}
 	}
 }
 

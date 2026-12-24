@@ -123,7 +123,7 @@ func TestRetryAfterWriteFailure(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Start()
 		r.Writer.SetErr(errors.New("EIO"))
-		if err := r.Engine.SetProfile(ctx, core.Performance); !errors.Is(err, engine.ErrNotApplied) {
+		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); !errors.Is(err, engine.ErrNotApplied) {
 			t.Fatalf("SetProfile = %v, want engine.ErrNotApplied", err)
 		}
 		if st := status(t, r); st.LastError == "" || st.Written != core.Balanced || st.Selected != core.Performance {
@@ -236,16 +236,17 @@ func TestSetProfileUnlessCurrentKeepsHolds(t *testing.T) {
 		if _, err := r.Engine.AddHold(ctx, core.Hold{Kind: core.HoldPerformance}); err != nil {
 			t.Fatal(err)
 		}
-		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.Performance); err != nil {
+		caller := core.Caller{Interface: "test.Iface", Client: "test[1]"}
+		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.Performance, caller); err != nil {
 			t.Fatal(err)
 		}
-		if st := status(t, r); len(st.Holds) != 1 || st.Selected != core.Balanced {
+		if st := status(t, r); len(st.Holds) != 1 || st.Selected != core.Balanced || st.SelectionCause.Kind != core.CauseStartup {
 			t.Errorf("status = %+v", st)
 		}
-		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.LowPower); err != nil {
+		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.LowPower, caller); err != nil {
 			t.Fatal(err)
 		}
-		if st := status(t, r); len(st.Holds) != 0 || st.Selected != core.LowPower {
+		if st := status(t, r); len(st.Holds) != 0 || st.Selected != core.LowPower || st.SelectionCause != (core.Cause{Kind: core.CauseCall, Caller: caller}) {
 			t.Errorf("status = %+v", st)
 		}
 	})
@@ -362,7 +363,7 @@ func TestCommandsWaitForReady(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		c, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
-		if err := r.Engine.SetProfile(c, core.LowPower); !errors.Is(err, context.DeadlineExceeded) {
+		if err := r.Engine.SetProfile(c, core.LowPower, core.Caller{}); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("before Run: %v", err)
 		} else if !errors.Is(err, engine.ErrNotReady) {
 			t.Errorf("before Run: %v, want ErrNotReady", err)
@@ -460,7 +461,7 @@ func TestMemorySaveIsRetried(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Start()
 		r.Store.SetErr(errors.New("ENOSPC"))
-		if err := r.Engine.SetProfile(ctx, core.Performance); !errors.Is(err, engine.ErrNotApplied) {
+		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); !errors.Is(err, engine.ErrNotApplied) {
 			t.Fatalf("SetProfile = %v", err)
 		}
 		// The profile write's own notification reconciles, and fails, again.

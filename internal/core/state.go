@@ -84,8 +84,9 @@ type State struct {
 	config Config
 	memory Memory
 
-	// selected is the manual selection.
+	// selected is the manual selection, and cause what made it.
 	selected Profile
+	cause    Cause
 	// written is the value known to be in the profile file: last observed,
 	// or last written successfully.
 	written Profile
@@ -111,7 +112,7 @@ var ErrInvalid = errors.New("invalid argument")
 func Start(cfg Config, mem Memory, obs Observation) State {
 	s := State{config: cfg, memory: mem, selected: obs.Profile, written: obs.Profile, source: obs.Source, refused: obs.ChargerRefused}
 	if p, ok := mem.Get(obs.Source); ok && cfg.RememberProfile {
-		s.selected = p
+		s.selected, s.cause = p, Cause{Kind: CauseRemembered}
 	}
 	return s
 }
@@ -144,7 +145,7 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 			s.source = reading.source
 			s.override = CPUPatch{}
 			if p, ok := s.memory.Get(s.source); ok && s.config.RememberProfile && !chosen {
-				s.selected = p
+				s.selected, s.cause = p, Cause{Kind: CauseRemembered}
 			}
 		}
 	default:
@@ -154,26 +155,26 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	var eff Effects
 	if obs.Profile != s.written {
 		s.written = obs.Profile
-		s, eff = s.manual(obs.Profile)
+		s, eff = s.manual(obs.Profile, Cause{Kind: CauseExternal})
 	}
 	eff.WakeAt = wakeAt
 	return s, eff
 }
 
-// SetProfile makes p the manual selection, as a user's choice through the
-// API. It releases every hold and clears the override.
-func (s State) SetProfile(p Profile) (State, Effects, error) {
+// SetProfile makes p the manual selection, as a user's choice through a
+// D-Bus call. It releases every hold and clears the override.
+func (s State) SetProfile(p Profile, c Caller) (State, Effects, error) {
 	if !p.valid() {
 		return s, Effects{}, fmt.Errorf("%w: profile %d", ErrInvalid, p)
 	}
-	s, eff := s.manual(p)
+	s, eff := s.manual(p, Cause{Kind: CauseCall, Caller: c})
 	return s, eff, nil
 }
 
 // manual records a manual choice of p.
-func (s State) manual(p Profile) (State, Effects) {
+func (s State) manual(p Profile, c Cause) (State, Effects) {
 	var eff Effects
-	s.selected = p
+	s.selected, s.cause = p, c
 	s.override = CPUPatch{}
 	s, eff.Released = s.releaseAll()
 	// Remember only a choice made on a settled source, and only a mode that
@@ -349,8 +350,11 @@ func (s State) Desired() Desired {
 func (s State) Config() Config    { return s.config }
 func (s State) Memory() Memory    { return s.memory }
 func (s State) Selected() Profile { return s.selected }
-func (s State) Written() Profile  { return s.written }
-func (s State) Source() Source    { return s.source }
+
+// SelectionCause is what made the manual selection.
+func (s State) SelectionCause() Cause { return s.cause }
+func (s State) Written() Profile      { return s.written }
+func (s State) Source() Source        { return s.source }
 
 // ChargerRefused reports, debounced, whether the firmware refused the
 // charger plugged in.

@@ -40,7 +40,7 @@ const (
 // Engine is what the API needs from the engine.
 type Engine interface {
 	Status(ctx context.Context) (engine.Status, error)
-	SetProfile(ctx context.Context, p core.Profile) error
+	SetProfile(ctx context.Context, p core.Profile, c core.Caller) error
 	SetOverride(ctx context.Context, p core.CPUPatch) error
 	ClearOverride(ctx context.Context) error
 	ReplaceConfig(ctx context.Context, text []byte, expected string) (string, error)
@@ -94,6 +94,7 @@ func properties() bus.Interface[engine.Status] {
 	return bus.Interface[engine.Status]{
 		"PlatformProfile":            get(func(st engine.Status) any { return st.Desired.Running.String() }),
 		"SelectedProfile":            get(func(st engine.Status) any { return st.Selected.String() }),
+		"SelectionCause":             get(causeValue),
 		"AvailableProfiles":          get(func(st engine.Status) any { return profileNames(st.Available) }),
 		"PowerSource":                get(func(st engine.Status) any { return st.Source.String() }),
 		"ChargerRefused":             get(func(st engine.Status) any { return st.ChargerRefused }),
@@ -126,6 +127,16 @@ func holdsValue(st engine.Status) any {
 			"Reason":        dbus.MakeVariant(h.Hold.Reason),
 			"ApplicationId": dbus.MakeVariant(h.Hold.ApplicationID),
 		})
+	}
+	return out
+}
+
+func causeValue(st engine.Status) any {
+	c := st.SelectionCause
+	out := map[string]dbus.Variant{"Kind": dbus.MakeVariant(c.Kind.String())}
+	if c.Kind == core.CauseCall {
+		out["Interface"] = dbus.MakeVariant(c.Caller.Interface)
+		out["Client"] = dbus.MakeVariant(c.Caller.Client)
 	}
 	return out
 }
@@ -226,7 +237,8 @@ func (m methods) SetProfile(sender dbus.Sender, name string) *dbus.Error {
 	if err != nil {
 		return bus.Errorf(bus.ErrInvalidArgs, "%v", err)
 	}
-	return dbusError(m.a.eng.SetProfile(ctx, p))
+	caller := core.Caller{Interface: Iface, Client: bus.Client(ctx, m.a.conn, sender)}
+	return dbusError(m.a.eng.SetProfile(ctx, p, caller))
 }
 
 // SetOverride sets temporary CPU settings.

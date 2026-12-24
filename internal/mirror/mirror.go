@@ -35,7 +35,7 @@ const (
 // Engine is what the mirror needs from the engine.
 type Engine interface {
 	Status(ctx context.Context) (engine.Status, error)
-	SetProfileUnlessCurrent(ctx context.Context, p core.Profile) error
+	SetProfileUnlessCurrent(ctx context.Context, p core.Profile, c core.Caller) error
 	AddHold(ctx context.Context, h core.Hold) (core.Cookie, error)
 	ReleaseHold(ctx context.Context, c core.Cookie) error
 	ReleaseOwner(ctx context.Context, owner string) error
@@ -256,7 +256,8 @@ func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Erro
 	if !available(st, p) {
 		return bus.Errorf(bus.ErrFailed, "Cannot switch to unavailable profile '%s'", name)
 	}
-	if err := o.m.eng.SetProfileUnlessCurrent(ctx, p); err != nil {
+	caller := core.Caller{Interface: o.iface, Client: bus.Client(ctx, o.m.conn, sender)}
+	if err := o.m.eng.SetProfileUnlessCurrent(ctx, p, caller); err != nil {
 		return bus.Errorf(bus.ErrFailed, "%v", err)
 	}
 	return nil

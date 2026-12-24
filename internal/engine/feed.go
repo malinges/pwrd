@@ -12,8 +12,10 @@ import (
 type Status struct {
 	Desired  core.Desired
 	Selected core.Profile
-	Written  core.Profile
-	Source   core.Source
+	// SelectionCause is what made Selected.
+	SelectionCause core.Cause
+	Written        core.Profile
+	Source         core.Source
 	// ChargerRefused is debounced, like Source.
 	ChargerRefused bool
 	Power          PowerReading
@@ -68,6 +70,7 @@ func (e *Engine) status() Status {
 	st := Status{
 		Desired:        e.s.Desired(),
 		Selected:       e.s.Selected(),
+		SelectionCause: e.s.SelectionCause(),
 		Written:        e.s.Written(),
 		Source:         e.s.Source(),
 		ChargerRefused: e.s.ChargerRefused(),

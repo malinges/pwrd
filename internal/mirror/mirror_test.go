@@ -5,10 +5,13 @@ package mirror
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -293,6 +296,18 @@ func TestSetInvalidProfile(t *testing.T) {
 func TestSetUnavailableProfile(t *testing.T) {
 	e := setup(t, core.Balanced, core.Battery)
 	wantErr(t, e.set("ActiveProfile", "performance"), bus.ErrFailed)
+}
+
+func TestSetRecordsCaller(t *testing.T) {
+	e := setup(t, core.Balanced, core.SlimTip)
+	if err := e.set("ActiveProfile", "power-saver"); err != nil {
+		t.Fatal(err)
+	}
+	c := e.rig.Status().SelectionCause
+	if c.Kind != core.CauseCall || c.Caller.Interface != Name ||
+		!strings.HasSuffix(c.Caller.Client, fmt.Sprintf("[%d]", os.Getpid())) {
+		t.Errorf("SelectionCause = %+v, want a call from this process on %s", c, Name)
+	}
 }
 
 func TestSetSameProfileKeepsHolds(t *testing.T) {

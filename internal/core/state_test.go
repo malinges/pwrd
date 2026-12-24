@@ -30,6 +30,9 @@ func TestStartKeepsFirmwareModeWithoutMemory(t *testing.T) {
 	if d := s.Desired(); d.Profile != Custom || d.Running != Custom {
 		t.Errorf("Desired = %+v", d)
 	}
+	if c := s.SelectionCause(); c != (Cause{Kind: CauseStartup}) {
+		t.Errorf("SelectionCause = %+v", c)
+	}
 }
 
 func TestStartAppliesMemory(t *testing.T) {
@@ -38,10 +41,17 @@ func TestStartAppliesMemory(t *testing.T) {
 	if got := s.Desired().Profile; got != LowPower {
 		t.Errorf("Desired.Profile = %s, want low-power", got)
 	}
+	if c := s.SelectionCause(); c != (Cause{Kind: CauseRemembered}) {
+		t.Errorf("SelectionCause = %+v", c)
+	}
 	cfg := ppdConfig()
 	cfg.RememberProfile = false
-	if got := Start(cfg, mem, Observation{Profile: Balanced, Source: Battery}).Desired().Profile; got != Balanced {
+	s = Start(cfg, mem, Observation{Profile: Balanced, Source: Battery})
+	if got := s.Desired().Profile; got != Balanced {
 		t.Errorf("memory applied with remember_profile off: %s", got)
+	}
+	if c := s.SelectionCause(); c != (Cause{Kind: CauseStartup}) {
+		t.Errorf("SelectionCause with remember_profile off = %+v", c)
 	}
 }
 
@@ -103,7 +113,7 @@ func TestRememberProfile(t *testing.T) {
 		t.Fatalf("replug without memory: %s", got)
 	}
 	// Choose performance on the charger, unplug, replug.
-	s, _, _ = s.SetProfile(Performance)
+	s, _, _ = s.SetProfile(Performance, Caller{})
 	s = s.ProfileWritten(Performance)
 	s = settle(t, s, Observation{Profile: Performance, Source: Battery}, 30)
 	if got := s.Desired().Profile; got != LowPower {
@@ -118,7 +128,7 @@ func TestRememberProfile(t *testing.T) {
 
 func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
 	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: Battery})
-	s, eff, _ := s.SetProfile(Performance)
+	s, eff, _ := s.SetProfile(Performance, Caller{})
 	if eff.MemoryChanged {
 		t.Error("performance remembered on battery")
 	}
@@ -175,7 +185,7 @@ func TestChoiceDuringDebounceWins(t *testing.T) {
 func TestChargerRefused(t *testing.T) {
 	mem, _ := Memory{}.With(Battery, LowPower)
 	s := Start(ppdConfig(), mem, Observation{Profile: Balanced, Source: Battery})
-	s, _, _ = s.SetProfile(Balanced)
+	s, _, _ = s.SetProfile(Balanced, Caller{})
 	s, _ = s.SetOverride(CPUPatch{Boost: new(false)})
 	refused := Observation{Profile: Balanced, Source: Battery, ChargerRefused: true}
 	s, eff := s.Observe(refused, at(0))
@@ -255,7 +265,7 @@ func TestManualChangeReleasesHolds(t *testing.T) {
 		t.Errorf("Fn+Q during hold: %+v", eff)
 	}
 	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
-	_, eff, _ = s.SetProfile(LowPower)
+	_, eff, _ = s.SetProfile(LowPower, Caller{})
 	if len(eff.Released) != 1 {
 		t.Errorf("SetProfile during hold: %+v", eff)
 	}

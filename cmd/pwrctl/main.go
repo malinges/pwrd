@@ -193,7 +193,8 @@ func (c client) status() error {
 // writeStatus renders pwrd's properties for people.
 func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 	s := func(k string) any { return props[k].Value() }
-	fmt.Fprintf(w, "profile:   %s (selected %s)\n", s("PlatformProfile"), s("SelectedProfile"))
+	fmt.Fprintf(w, "profile:   %s (selected %s %s)\n", s("PlatformProfile"), s("SelectedProfile"),
+		causeText(s("SelectionCause").(map[string]dbus.Variant)))
 	fmt.Fprintf(w, "available: %s\n", strings.Join(s("AvailableProfiles").([]string), ", "))
 	source := fmt.Sprint(s("PowerSource"))
 	if watts := s("AdapterWatts").(uint32); watts > 0 {
@@ -216,6 +217,22 @@ func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 	}
 	if e := s("LastError").(string); e != "" {
 		fmt.Fprintf(w, "error:     %s\n", e)
+	}
+}
+
+// causeText says what made the selection, from SelectionCause.
+func causeText(c map[string]dbus.Variant) string {
+	switch kind := c["Kind"].Value(); kind {
+	case "startup":
+		return "when pwrd started, as the firmware had it"
+	case "remembered":
+		return "as remembered for the power source"
+	case "external":
+		return "by Fn+Q or another program"
+	case "call":
+		return fmt.Sprintf("by %v through %v", c["Client"].Value(), c["Interface"].Value())
+	default:
+		return fmt.Sprintf("by %v", kind)
 	}
 }
 

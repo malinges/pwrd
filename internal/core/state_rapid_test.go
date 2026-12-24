@@ -65,6 +65,18 @@ var genConfig = rapid.Custom(func(t *rapid.T) *Config {
 	return &c
 }).Filter(func(c *Config) bool { return c != nil })
 
+// genMemory draws a profile remembered for some sources, each one a profile
+// the source runs.
+var genMemory = rapid.Custom(func(t *rapid.T) Memory {
+	var m Memory
+	for _, s := range Sources {
+		if p := genProfile.Draw(t, "remembered"); rapid.Bool().Draw(t, "remember") && s.Allows(p) {
+			m, _ = m.With(s, p)
+		}
+	}
+	return m
+})
+
 // machine drives State through random sequences of every input, playing the
 // shell's part (writing the desired profile) as one of the actions.
 type machine struct {
@@ -108,14 +120,35 @@ func (m *machine) Check(t *rapid.T) {
 	}
 }
 
-func (m *machine) Observe(t *rapid.T) {
+// genObservation draws a reading; with manual, the profile file may hold a
+// value pwrd didn't write.
+func (m *machine) genObservation(t *rapid.T, manual bool) Observation {
 	obs := Observation{Profile: m.s.Written(), Source: genSource.Draw(t, "source")}
 	obs.ChargerRefused = obs.Source == Battery && rapid.Bool().Draw(t, "refused")
-	manual := rapid.Bool().Draw(t, "manual")
 	if manual {
 		obs.Profile = genProfile.Draw(t, "profile")
 	}
-	m.now = m.now.Add(time.Duration(rapid.IntRange(0, 3000).Draw(t, "ms")) * time.Millisecond)
+	return obs
+}
+
+func (m *machine) Observe(t *rapid.T) {
+	obs := m.genObservation(t, rapid.Bool().Draw(t, "manual"))
+	m.observe(t, obs, time.Duration(rapid.IntRange(0, 3000).Draw(t, "ms"))*time.Millisecond)
+}
+
+// Settle holds one power reading through the debounce, as the engine's
+// wake-up does: random readings alone rarely stay stable long enough.
+func (m *machine) Settle(t *rapid.T) {
+	obs := m.genObservation(t, false)
+	m.observe(t, obs, 0)
+	obs.Profile = m.s.Written()
+	m.observe(t, obs, SourceDebounce)
+}
+
+// observe folds obs in after the time step and checks every rule a reading
+// must follow.
+func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
+	m.now = m.now.Add(step)
 	before := m.s
 	s, eff := m.s.Observe(obs, m.now)
 	settled := s.pending == nil
@@ -134,6 +167,18 @@ func (m *machine) Observe(t *rapid.T) {
 		if len(s.Holds()) != 0 || !s.Override().IsEmpty() || len(eff.Released) != len(before.Holds()) {
 			t.Fatal("manual change kept holds or override")
 		}
+	}
+	switch cause := s.SelectionCause(); {
+	case obs.Profile != before.Written():
+		if cause != (Cause{Kind: CauseExternal}) {
+			t.Fatalf("external choice caused by %+v", cause)
+		}
+	case s.Source() != before.Source() && s.Selected() != before.Selected():
+		if cause != (Cause{Kind: CauseRemembered}) {
+			t.Fatalf("restored selection caused by %+v", cause)
+		}
+	case s.Source() == before.Source() && cause != before.SelectionCause():
+		t.Fatalf("cause changed from %+v to %+v without a choice or a source change", before.SelectionCause(), cause)
 	}
 	if s.Source() != before.Source() && !s.Override().IsEmpty() {
 		t.Fatal("source change kept the override")
@@ -159,9 +204,13 @@ func (m *machine) Write(t *rapid.T) {
 
 func (m *machine) SetProfile(t *rapid.T) {
 	p := genProfile.Draw(t, "profile")
-	s, _, err := m.s.SetProfile(p)
+	c := Caller{Interface: "test.Iface", Client: rapid.SampledFrom([]string{"a[1]", "b[2]"}).Draw(t, "client")}
+	s, _, err := m.s.SetProfile(p, c)
 	if err != nil || s.Selected() != p || len(s.Holds()) != 0 || !s.Override().IsEmpty() {
 		t.Fatalf("SetProfile(%s): %v", p, err)
+	}
+	if s.SelectionCause() != (Cause{Kind: CauseCall, Caller: c}) {
+		t.Fatalf("SetProfile caused by %+v", s.SelectionCause())
 	}
 	m.s = s
 }
@@ -215,7 +264,7 @@ func (m *machine) ReplaceConfig(t *rapid.T) {
 func TestStateMachine(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		obs := Observation{Profile: genProfile.Draw(t, "profile"), Source: genSource.Draw(t, "source")}
-		m := &machine{s: Start(*genConfig.Draw(t, "config"), Memory{}, obs), now: t0}
+		m := &machine{s: Start(*genConfig.Draw(t, "config"), genMemory.Draw(t, "memory"), obs), now: t0}
 		t.Repeat(rapid.StateMachineActions(m))
 	})
 }
