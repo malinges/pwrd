@@ -21,7 +21,8 @@
   Errors:
     io.github.malinges.Pwrd1.Error.InvalidConfig  the config text or an override does not validate
     io.github.malinges.Pwrd1.Error.StaleRevision  ReplaceConfig's expected revision is not the current one
-    io.github.malinges.Pwrd1.Error.Unavailable    the hardware refused or could not be reached
+    io.github.malinges.Pwrd1.Error.Unavailable    saving failed, or the change was accepted but applying it
+                                                  failed (it is retried; LastError says why)
     org.freedesktop.DBus.Error.AccessDenied       polkit refused the caller
     org.freedesktop.DBus.Error.InvalidArgs        an argument is malformed (unknown profile name)
 -->

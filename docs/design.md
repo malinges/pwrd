@@ -148,7 +148,7 @@
   2. Take ppd's two names. If either is already owned, exit: "power-profiles-daemon is running, mask it". *Why:* this catches ppd being unmasked by accident.
 - **polkit:**
   - The mirror checks ppd's existing actions (`.switch-profile`, `.hold-profile`, `.configure-action`, `.configure-battery-aware`).
-  - Our interface checks its own actions `.set-profile`, `.override` and `.configure`. Like all of ppd's actions, they're `allow_active=yes` and `no` for inactive or remote sessions. *Why:* the person at the laptop can act without a password, nothing reachable this way can damage the machine, and it's consistent with the ppd actions the mirror already allows.
+  - Our interface checks its own actions `io.github.malinges.Pwrd.set-profile`, `.override` (also for `ClearOverride`) and `.configure`; `GetConfig` needs none, since the file is world-readable. Like all of ppd's actions, they're `allow_active=yes` and `no` for inactive or remote sessions. *Why:* the person at the laptop can act without a password, nothing reachable this way can damage the machine, and it's consistent with the ppd actions the mirror already allows.
 - The introspection XML of both interfaces is committed to the repo as the contract, and a test fails if what the daemon exports differs from it.
 
 ## Storage
@@ -205,8 +205,8 @@
 2. Core: table tests plus `pgregory.net/rapid` state-machine tests over random sequences of all inputs, with invariants checked after each step.
 3. Engine: `testing/synctest` with fake ports, covering the debounce, the resync, startup order, coalescing and retry after a failure.
 4. Adapters: a temp sysfs root with injected errors, the EC adapter run against 256-byte files built from the measured dumps (battery, USB-C 100 W and 94 W, refused 60 W, slim tip, both chargers) plus a missing file and a short read, golden uevent captures, a kill -9 test for the store, and `go test -fuzz` on every parser.
-5. D-Bus on a private bus: introspection diff against real ppd, errors, and polkit through a mock polkitd.
-6. Differential tests: identical scenarios against real ppd (pointed at a fake sysfs through its `UMOCKDEV_DIR` prefix) and against pwrd, with the traces diffed. Any difference must be a documented deviation.
+5. D-Bus on a private bus (`internal/bus/bustest` runs a dbus-daemon and a mock polkit): introspection against the committed contracts, every compat rule, errors and polkit.
+6. Differential tests: identical scenarios against real ppd (pointed at a fake sysfs through its `UMOCKDEV_DIR` prefix, with its CPU drivers and actions blocked so it touches nothing else) and against pwrd, with the traces diffed. Any difference must be a documented deviation. The first run caught two real differences (property error names, polkit's reply shape), now fixed.
 7. Port ppd's own API tests from `tests/integration_test.py` (holds, launch, powerprofilesctl, version, save) and run them in a container.
 8. Real clients on the private bus: powerprofilesctl, game-performance, and Noctalia if its sd-bus honours `DBUS_SYSTEM_BUS_ADDRESS`.
 9. Hardware checklist:

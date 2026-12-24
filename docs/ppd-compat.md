@@ -28,7 +28,6 @@ Translation in both directions:
 | C01 | The modern interface `org.freedesktop.UPower.PowerProfiles` is served at `/org/freedesktop/UPower/PowerProfiles` on the bus name of the same name. | daemon:28-30, 1152 | `TestIntrospection` |
 | C02 | The legacy interface `net.hadess.PowerProfiles` is served at `/net/hadess/PowerProfiles` on the bus name of the same name. | daemon:32-34, 1160 | `TestIntrospection` |
 | C03 | Both objects export exactly the members in `internal/dbusapi/*.xml`, taken from a running ppd 0.30. The legacy interface has no `SetActionEnabled`, `ActionsInfo` or `BatteryAware`. | introspection | `TestIntrospection` |
-| C04 | A method call on any other interface at these paths fails with `org.freedesktop.DBus.Error.UnknownInterface`. | daemon:1050-1055 | `TestUnknownInterface` |
 | C05 | An unknown method fails with `org.freedesktop.DBus.Error.UnknownMethod`. | daemon:1092-1096 | `TestUnknownMethod` |
 
 ## Properties
@@ -44,8 +43,8 @@ Translation in both directions:
 | C16 | `Version` is `0.30`, the ppd API version the mirror clones. | daemon:967-968 | `TestConstantProperties` |
 | C17 | `BatteryAware` (modern only) is the config's `battery_aware`. | daemon:959-960 | `TestBatteryAware` |
 | C18 | Every change emits `org.freedesktop.DBus.Properties.PropertiesChanged` on **both** objects, each with its own interface name, carrying the new values and no invalidated names. | daemon:356-434 | `TestPropertiesChangedBothObjects` |
-| C19 | `Get` or `Set` of an undeclared property fails with an error and changes nothing. GDBus rejects it against the introspection data before ppd's handler runs (daemon:969-971 is unreachable); the test pins the error name GDBus returns. | daemon:969-971; tests:581 | `TestInvalidProperty` |
-| C1A | `Set` of a read-only property fails and changes nothing. | introspection | `TestInvalidProperty` |
+| C19 | `Get` or `Set` of an undeclared property fails with `org.freedesktop.DBus.Error.InvalidArgs` and changes nothing. GDBus rejects it against the introspection data before ppd's handler runs, so daemon:969-971 is unreachable. | GDBus; tests:581 | `TestInvalidProperty`, `TestDifferential` |
+| C1A | `Set` of a read-only property fails with `InvalidArgs` and changes nothing. | GDBus | `TestInvalidProperty`, `TestDifferential` |
 
 ## Setting the profile
 
@@ -70,7 +69,7 @@ Translation in both directions:
 | C36 | Releasing a hold sends `ProfileReleased(cookie)` as a unicast signal to the holder, from the object and interface the hold was taken on. | daemon:612-625 | `TestHoldRelease` |
 | C37 | When the last hold goes, the written profile returns to the manual selection. | daemon:783-787; tests:2073-2111 | `TestHoldRelease` |
 | C38 | A hold is released when its holder's unique bus name vanishes. | daemon:801-831, 870; tests:2196 | `TestVanishingHold` |
-| C39 | Holds are not persisted: a restart starts with none, and the profile written for a hold is never remembered. | daemon:605-607; tests:2316 | `TestHoldNotSaved` (engine) |
+| C39 | Holds are not persisted: a restart starts with none, and the profile written for a hold is never remembered. | daemon:605-607; tests:2316 | `TestHoldIsNotRemembered` (engine) |
 
 ## BatteryAware and actions
 
@@ -79,9 +78,11 @@ Translation in both directions:
 | C40 | Setting `BatteryAware` checks polkit action `.configure-battery-aware`; refusal fails with `AccessDenied`. | daemon:998-1006 | `TestBatteryAware` |
 | C41 | Setting it to its current value fails with `org.freedesktop.DBus.Error.Failed` ("battery_aware is already set to"). | daemon:644-651 | `TestBatteryAware` |
 | C42 | Changing it releases all holds, because ppd restarts its drivers. | daemon:657, 1478-1524 | `TestBatteryAwareReleasesHolds` |
-| C43 | When false, CPU settings ignore the power source (ppd stops listening to UPower). | daemon:1727-1731 | core `TestBatteryAware` |
+| C43 | When false, CPU settings ignore the power source (ppd stops listening to UPower). | daemon:1727-1731 | core `TestBatteryAwareOff` |
 | C44 | `SetActionEnabled` on the legacy interface fails with `UnknownMethod`. | daemon:1072-1077 | `TestSetActionEnabledLegacy` |
 | C45 | `SetActionEnabled` on the modern interface checks `.configure-action`, then fails with `InvalidArgs` ("No such action"), since no action exists. | daemon:1079-1091, 1014-1035; tests:2135 | `TestSetActionEnabledUnknown` |
+
+Every row marked `TestDifferential` is also checked against the real ppd 0.30 binary: the test runs ppd on a private bus with its sysfs redirected through `UMOCKDEV_DIR`, runs one scenario against it and against pwrd's mirror, and requires identical traces.
 
 ## Deviations
 
@@ -92,3 +93,4 @@ Translation in both directions:
 | D3 | External changes (Fn+Q) show up at once. ppd adds a 2 s delay through its file monitor's change coalescing. | pwrd watches the file with inotify directly. |
 | D4 | A manual change outside the API (Fn+Q) releases all holds. ppd keeps them dormant and drops the user's choice when the holder exits. | One consistent rule: any manual choice releases holds (design, "Holds"). |
 | D5 | `PropertiesChanged` on the modern object carries `Actions` as `as`, its declared type. ppd sends the `ActionsInfo` value (`aa{sv}`) under the `Actions` name there (daemon:391-394), which contradicts its own introspection. | A signal must match the declared property type; clients that cache properties would otherwise store a value of the wrong type. |
+| D6 | A call on an interface the object doesn't have fails with `org.freedesktop.DBus.Error.UnknownInterface`; GDBus answers `UnknownMethod`. | godbus dispatches by interface first and has no hook to change the error; the standard name is the more precise one, and no client depends on it. |
