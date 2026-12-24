@@ -168,17 +168,23 @@ func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
 			t.Fatal("manual change kept holds or override")
 		}
 	}
-	switch cause := s.SelectionCause(); {
+	// The cause changes exactly on a manual choice or on restoring the
+	// profile remembered for a new source, unless the user chose during the
+	// debounce.
+	remembered, restore := before.Memory().Get(s.Source())
+	restore = restore && s.Source() != before.Source() && before.Config().RememberProfile && !before.pending.chosen
+	wantCause := before.SelectionCause()
+	switch {
 	case obs.Profile != before.Written():
-		if cause != (Cause{Kind: CauseExternal}) {
-			t.Fatalf("external choice caused by %+v", cause)
+		wantCause = Cause{Kind: CauseExternal}
+	case restore:
+		wantCause = Cause{Kind: CauseRemembered}
+		if s.Selected() != remembered {
+			t.Fatalf("restored %s, remembered %s", s.Selected(), remembered)
 		}
-	case s.Source() != before.Source() && s.Selected() != before.Selected():
-		if cause != (Cause{Kind: CauseRemembered}) {
-			t.Fatalf("restored selection caused by %+v", cause)
-		}
-	case s.Source() == before.Source() && cause != before.SelectionCause():
-		t.Fatalf("cause changed from %+v to %+v without a choice or a source change", before.SelectionCause(), cause)
+	}
+	if cause := s.SelectionCause(); cause != wantCause {
+		t.Fatalf("cause %+v -> %+v, want %+v", before.SelectionCause(), cause, wantCause)
 	}
 	if s.Source() != before.Source() && !s.Override().IsEmpty() {
 		t.Fatal("source change kept the override")
