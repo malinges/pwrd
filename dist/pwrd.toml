@@ -1,9 +1,9 @@
 # /etc/pwrd/pwrd.toml: pwrd's configuration. See pwrd.toml(5).
 #
-# This example is the built-in default, which matches power-profiles-daemon's
-# amd_pstate mapping with no frequency cap. Without this file pwrd behaves the
-# same. Edit it with "pwrctl config edit", which validates it and keeps your
-# comments, and check the result with "pwrctl config resolve".
+# As installed, this matches power-profiles-daemon's amd_pstate mapping, with
+# no frequency cap. pwrd refuses to start without this file. Edit it with
+# "pwrctl config edit", which validates it and keeps your comments, and check
+# the result with "pwrctl config resolve".
 
 version = 1
 
@@ -16,13 +16,13 @@ battery_aware = true
 remember_profile = true
 
 # The CPU settings applied while the firmware runs a profile come from tables:
+#   [profiles.default]             every profile; must set all five settings
 #   [profiles.<profile>]           low-power, balanced, performance, max-power
 #                                  or custom
-#   [profiles.default]             every profile
 #   [profiles.<profile>.<source>]  on one power source: battery, usb-c-refused,
 #   [profiles.default.<source>]    usb-c, slim-tip, or charger (usb-c or slim-tip)
 #
-# Every table is partial, with any of these keys:
+# The settings:
 #   governor  "powersave" or "performance"
 #   epp       "default", "performance", "balance_performance", "balance_power"
 #             or "power". The performance governor requires "performance".
@@ -32,36 +32,28 @@ remember_profile = true
 #
 # A setting comes from the first table that sets it: the closer source first
 # (usb-c-refused, then battery; usb-c or slim-tip, then charger; then none),
-# and for the same source the profile's table before default. Anything set
-# here beats the built-in defaults, which are, in the same model:
-#
-# [profiles.default]   # shared by performance, max-power and custom
-# governor = "performance"
-# epp = "performance"
-# boost = true
-# min_freq = "lowest_nonlinear"
-# max_freq = "max"
-#
-# [profiles.low-power]
-# governor = "powersave"
-# epp = "power"
-# boost = false
-# min_freq = "lowest"
-#
-# [profiles.balanced]
-# governor = "powersave"
-# epp = "balance_performance"
-#
-# [profiles.balanced.battery]
-# epp = "balance_power"
-#
-# Battery and USB-C only run low-power and balanced, so a table such as
+# and for the same source the profile's table before default. Battery and
+# USB-C only run low-power and balanced, so a table such as
 # [profiles.performance.battery] is an error.
-#
-# For example, to cap balanced at 4.5 GHz and turn boost off on battery:
-#
-# [profiles.balanced]
-# max_freq = 4500000
-#
-# [profiles.default.battery]
-# boost = false
+
+# Shared by performance, max-power and custom.
+[profiles.default]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.low-power]
+governor = "powersave"
+epp = "power"
+boost = false
+min_freq = "lowest"
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+
+# ppd lowers balanced's EPP on battery only: USB-C counts as AC.
+[profiles.balanced.battery]
+epp = "balance_power"

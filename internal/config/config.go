@@ -46,8 +46,9 @@ type patchDTO struct {
 	MaxFreq  any     `toml:"max_freq"`
 }
 
-// Parse decodes and validates pwrd.toml. Unknown keys are errors. Every
-// table is partial: settings it leaves out are inherited (see pwrd.toml(5)).
+// Parse decodes and validates pwrd.toml. Every key is required except the
+// settings of tables other than [profiles.default], which inherit (see
+// pwrd.toml(5)). Unknown keys are errors.
 func Parse(text []byte) (core.Config, error) {
 	var f file
 	dec := toml.NewDecoder(bytes.NewReader(text))
@@ -66,17 +67,15 @@ func Parse(text []byte) (core.Config, error) {
 		return core.Config{}, fmt.Errorf("version %d: only version %d is supported", *f.Version, Version)
 	}
 
-	defaults := core.DefaultConfig()
-	batteryAware, remember := defaults.BatteryAware, defaults.RememberProfile
-	if f.BatteryAware != nil {
-		batteryAware = *f.BatteryAware
+	var errs []error
+	if f.BatteryAware == nil {
+		errs = append(errs, errors.New("battery_aware: missing"))
 	}
-	if f.RememberProfile != nil {
-		remember = *f.RememberProfile
+	if f.RememberProfile == nil {
+		errs = append(errs, errors.New("remember_profile: missing"))
 	}
 
 	tables := map[core.TableKey]core.CPUPatch{}
-	var errs []error
 	for name, dto := range f.Profiles {
 		scope, err := core.ParseProfileScope(name)
 		if err != nil {
@@ -111,7 +110,7 @@ func Parse(text []byte) (core.Config, error) {
 	if len(errs) > 0 {
 		return core.Config{}, errors.Join(errs...)
 	}
-	return core.NewConfig(batteryAware, remember, tables)
+	return core.NewConfig(*f.BatteryAware, *f.RememberProfile, tables)
 }
 
 func (d patchDTO) isEmpty() bool {
@@ -171,8 +170,8 @@ const header = `# pwrd configuration. See pwrd.toml(5).
 # change. "pwrctl config edit" saves your text as is.
 `
 
-// Format renders c in canonical form: the user's tables only, in the order
-// of core.TableKeys. Parse(Format(c)) equals c.
+// Format renders c in canonical form, its tables in the order of
+// core.TableKeys. Parse(Format(c)) equals c.
 func Format(c core.Config) []byte {
 	var b strings.Builder
 	b.WriteString(header)
@@ -240,7 +239,7 @@ func FormatResolved(c core.Config) []byte {
 			}
 			cpu, o := r.CPU, r.Origins
 			lines := settingLines(core.CPUPatch{Governor: &cpu.Governor, EPP: &cpu.EPP, Boost: &cpu.Boost, MinFreq: &cpu.MinFreq, MaxFreq: &cpu.MaxFreq})
-			for i, origin := range []core.Origin{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq} {
+			for i, origin := range []core.TableKey{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq} {
 				fmt.Fprintf(&b, "%-30s # from %s\n", lines[i], origin)
 			}
 			if !c.BatteryAware {

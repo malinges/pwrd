@@ -213,7 +213,7 @@ func TestConfig(t *testing.T) {
 	}
 	wantErr(t, e.call("ReplaceConfig", text, "stale").Err, ErrStaleRevision)
 	wantErr(t, e.call("ReplaceConfig", "version = 9\n", rev).Err, ErrInvalidConfig)
-	mine := "# mine\nversion = 1\nbattery_aware = false\n"
+	mine := "# mine\n" + strings.Replace(enginetest.ConfigText, "battery_aware = true", "battery_aware = false", 1)
 	var newRev string
 	if err := e.call("ReplaceConfig", mine, rev).Store(&newRev); err != nil {
 		t.Fatal(err)

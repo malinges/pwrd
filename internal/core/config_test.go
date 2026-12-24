@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 func key(p ProfileScope, s SourceScope) TableKey { return TableKey{p, s} }
 
 func TestChain(t *testing.T) {
@@ -71,8 +69,28 @@ func TestTableKeyText(t *testing.T) {
 	}
 }
 
-// The built-in tables alone match ppd's amd_pstate mapping.
-func TestDefaultConfigMatchesPPD(t *testing.T) {
+// ppdTables is ppd's amd_pstate mapping with no frequency cap, as pwrd ships it.
+func ppdTables() map[TableKey]CPUPatch {
+	return map[TableKey]CPUPatch{
+		key(DefaultProfile, DefaultSource): {
+			Governor: new(GovernorPerformance), EPP: new(EPPPerformance), Boost: new(true),
+			MinFreq: new(MinLowestNonlinear), MaxFreq: new(MaxHardware),
+		},
+		key(ForProfile(LowPower), DefaultSource): {Governor: new(Powersave), EPP: new(EPPPower), Boost: new(false), MinFreq: new(MinLowest)},
+		key(ForProfile(Balanced), DefaultSource): {Governor: new(Powersave), EPP: new(EPPBalancePerformance)},
+		key(ForProfile(Balanced), OnBattery):     {EPP: new(EPPBalancePower)},
+	}
+}
+
+func ppdConfig() Config {
+	c, err := NewConfig(true, true, ppdTables())
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+func TestPPDConfig(t *testing.T) {
 	lowPower := CPUSettings{Governor: Powersave, EPP: EPPPower, Boost: false, MinFreq: MinLowest}
 	balanced := CPUSettings{Governor: Powersave, EPP: EPPBalancePerformance, Boost: true, MinFreq: MinLowestNonlinear}
 	balancedBattery := balanced
@@ -84,7 +102,7 @@ func TestDefaultConfigMatchesPPD(t *testing.T) {
 		USBC:        {LowPower: lowPower, Balanced: balanced},
 		SlimTip:     {LowPower: lowPower, Balanced: balanced, Performance: perf, MaxPower: perf, Custom: perf},
 	}
-	c := DefaultConfig()
+	c := ppdConfig()
 	for _, s := range Sources {
 		if len(want[s]) != len(s.Available()) {
 			t.Fatalf("%s: table covers %d profiles, firmware runs %d", s, len(want[s]), len(s.Available()))
@@ -95,28 +113,25 @@ func TestDefaultConfigMatchesPPD(t *testing.T) {
 			}
 		}
 	}
-	for k := range c.Tables() {
-		t.Errorf("DefaultConfig has user table %s", k)
-	}
 }
 
 func TestPrecedence(t *testing.T) {
-	bal := ForProfile(Balanced)
-	user := key
-	builtIn := func(p ProfileScope, s SourceScope) Origin { return Origin{Table: key(p, s), BuiltIn: true} }
-	origin := func(p ProfileScope, s SourceScope) Origin { return Origin{Table: user(p, s)} }
+	bal, low := ForProfile(Balanced), ForProfile(LowPower)
 	mf := func(khz uint32) MaxFreq { m, _ := MaxKHz(khz); return m }
-
-	c, err := NewConfig(true, true, map[TableKey]CPUPatch{
-		key(DefaultProfile, DefaultSource): {MaxFreq: ptr(mf(4_000_000))},
-		key(DefaultProfile, OnBattery):     {Boost: ptr(false)},
-		key(DefaultProfile, OnCharger):     {MinFreq: ptr(MinLowest)},
-		key(bal, DefaultSource):            {MaxFreq: ptr(mf(4_500_000))},
-		key(bal, OnBattery):                {EPP: ptr(EPPPower)},
-	})
+	tables := ppdTables()
+	tables[key(DefaultProfile, DefaultSource)] = CPUPatch{
+		Governor: new(GovernorPerformance), EPP: new(EPPPerformance), Boost: new(true),
+		MinFreq: new(MinLowestNonlinear), MaxFreq: new(mf(4_000_000)),
+	}
+	tables[key(DefaultProfile, OnBattery)] = CPUPatch{Boost: new(false)}
+	tables[key(DefaultProfile, OnCharger)] = CPUPatch{MinFreq: new(MinLowest)}
+	tables[key(bal, DefaultSource)] = CPUPatch{Governor: new(Powersave), EPP: new(EPPBalancePerformance), MaxFreq: new(mf(4_500_000))}
+	tables[key(bal, OnUSBCRefused)] = CPUPatch{EPP: new(EPPPower)}
+	c, err := NewConfig(true, true, tables)
 	if err != nil {
 		t.Fatal(err)
 	}
+	def := key(DefaultProfile, DefaultSource)
 	tests := []struct {
 		p    Profile
 		s    Source
@@ -125,33 +140,36 @@ func TestPrecedence(t *testing.T) {
 		{Balanced, USBCRefused, Resolved{
 			CPU: CPUSettings{Powersave, EPPPower, false, MinLowestNonlinear, mf(4_500_000)},
 			Origins: Origins{
-				Governor: builtIn(bal, DefaultSource), EPP: origin(bal, OnBattery), Boost: origin(DefaultProfile, OnBattery),
-				MinFreq: builtIn(DefaultProfile, DefaultSource), MaxFreq: origin(bal, DefaultSource),
+				Governor: key(bal, DefaultSource), EPP: key(bal, OnUSBCRefused), Boost: key(DefaultProfile, OnBattery),
+				MinFreq: def, MaxFreq: key(bal, DefaultSource),
 			},
 		}},
-		// A user default.battery beats built-in low-power, even with the same value.
+		// balanced.battery beats the default.battery level below it, and
+		// default.battery beats the profile's own source-less table.
+		{Balanced, Battery, Resolved{
+			CPU: CPUSettings{Powersave, EPPBalancePower, false, MinLowestNonlinear, mf(4_500_000)},
+			Origins: Origins{
+				Governor: key(bal, DefaultSource), EPP: key(bal, OnBattery), Boost: key(DefaultProfile, OnBattery),
+				MinFreq: def, MaxFreq: key(bal, DefaultSource),
+			},
+		}},
 		{LowPower, Battery, Resolved{
 			CPU: CPUSettings{Powersave, EPPPower, false, MinLowest, mf(4_000_000)},
 			Origins: Origins{
-				Governor: builtIn(ForProfile(LowPower), DefaultSource), EPP: builtIn(ForProfile(LowPower), DefaultSource),
-				Boost: origin(DefaultProfile, OnBattery), MinFreq: builtIn(ForProfile(LowPower), DefaultSource),
-				MaxFreq: origin(DefaultProfile, DefaultSource),
+				Governor: key(low, DefaultSource), EPP: key(low, DefaultSource), Boost: key(DefaultProfile, OnBattery),
+				MinFreq: key(low, DefaultSource), MaxFreq: def,
 			},
 		}},
 		{Balanced, USBC, Resolved{
 			CPU: CPUSettings{Powersave, EPPBalancePerformance, true, MinLowest, mf(4_500_000)},
 			Origins: Origins{
-				Governor: builtIn(bal, DefaultSource), EPP: builtIn(bal, DefaultSource), Boost: builtIn(DefaultProfile, DefaultSource),
-				MinFreq: origin(DefaultProfile, OnCharger), MaxFreq: origin(bal, DefaultSource),
+				Governor: key(bal, DefaultSource), EPP: key(bal, DefaultSource), Boost: def,
+				MinFreq: key(DefaultProfile, OnCharger), MaxFreq: key(bal, DefaultSource),
 			},
 		}},
 		{Performance, SlimTip, Resolved{
-			CPU: CPUSettings{GovernorPerformance, EPPPerformance, true, MinLowest, mf(4_000_000)},
-			Origins: Origins{
-				Governor: builtIn(DefaultProfile, DefaultSource), EPP: builtIn(DefaultProfile, DefaultSource),
-				Boost: builtIn(DefaultProfile, DefaultSource), MinFreq: origin(DefaultProfile, OnCharger),
-				MaxFreq: origin(DefaultProfile, DefaultSource),
-			},
+			CPU:     CPUSettings{GovernorPerformance, EPPPerformance, true, MinLowest, mf(4_000_000)},
+			Origins: Origins{Governor: def, EPP: def, Boost: def, MinFreq: key(DefaultProfile, OnCharger), MaxFreq: def},
 		}},
 	}
 	for _, tt := range tests {
@@ -160,8 +178,7 @@ func TestPrecedence(t *testing.T) {
 		}
 	}
 
-	// With battery_aware off every source table is skipped, the built-in
-	// balanced.battery included.
+	// With battery_aware off every source table is skipped.
 	c.BatteryAware = false
 	want := CPUSettings{Powersave, EPPBalancePerformance, true, MinLowestNonlinear, mf(4_500_000)}
 	for _, s := range Sources {
@@ -171,18 +188,18 @@ func TestPrecedence(t *testing.T) {
 	}
 }
 
-// Anything the user writes beats anything built in: a lone default table
-// holds everywhere.
-func TestLoneDefaultHoldsEverywhere(t *testing.T) {
+// A complete default table alone is a config, and holds everywhere.
+func TestDefaultAlone(t *testing.T) {
+	want := CPUSettings{Powersave, EPPPower, true, MinLowest, MaxHardware}
 	c, err := NewConfig(true, true, map[TableKey]CPUPatch{
-		key(DefaultProfile, DefaultSource): {Governor: ptr(Powersave), EPP: ptr(EPPPower)},
+		key(DefaultProfile, DefaultSource): {Governor: &want.Governor, EPP: &want.EPP, Boost: &want.Boost, MinFreq: &want.MinFreq, MaxFreq: &want.MaxFreq},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range Sources {
 		for _, p := range s.Available() {
-			if got := c.CPU(p, s); got.Governor != Powersave || got.EPP != EPPPower {
+			if got := c.CPU(p, s); got != want {
 				t.Errorf("%s on %s = %+v", p, s, got)
 			}
 		}
@@ -190,54 +207,71 @@ func TestLoneDefaultHoldsEverywhere(t *testing.T) {
 }
 
 func TestNewConfigRejects(t *testing.T) {
+	// Each case's tables are added to ppdTables, or replace them.
 	tests := map[string]struct {
-		tables map[TableKey]CPUPatch
-		want   []string
+		tables  map[TableKey]CPUPatch
+		replace bool
+		want    []string
 	}{
+		"no default": {
+			map[TableKey]CPUPatch{key(ForProfile(Balanced), DefaultSource): {Boost: new(true)}}, true,
+			[]string{"default: governor, epp, boost, min_freq, max_freq missing"},
+		},
+		"incomplete default": {
+			map[TableKey]CPUPatch{key(DefaultProfile, DefaultSource): {Governor: new(Powersave), EPP: new(EPPPower), Boost: new(true)}}, false,
+			[]string{"default: min_freq, max_freq missing; the default table must set every setting"},
+		},
 		"unreachable usb-c": {
-			map[TableKey]CPUPatch{key(ForProfile(Custom), OnUSBC): {}},
+			map[TableKey]CPUPatch{key(ForProfile(Custom), OnUSBC): {}}, false,
 			[]string{"custom.usb-c: the firmware never runs custom on usb-c"},
 		},
 		"unreachable battery": {
-			map[TableKey]CPUPatch{key(ForProfile(Performance), OnBattery): {Boost: ptr(false)}},
+			map[TableKey]CPUPatch{key(ForProfile(Performance), OnBattery): {Boost: new(false)}}, false,
 			[]string{"performance.battery: the firmware never runs"},
 		},
 		"unreachable refused": {
-			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBCRefused): {}},
+			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBCRefused): {}}, false,
 			[]string{"max-power.usb-c-refused"},
 		},
 		"invalid key": {
-			map[TableKey]CPUPatch{{Profile: 9}: {}},
+			map[TableKey]CPUPatch{{Profile: 9}: {}}, false,
 			[]string{"invalid table"},
 		},
 		// One clashing default table breaks every performance-governor cell:
 		// reported once, with each cell and both origins.
 		"inherited clash": {
-			map[TableKey]CPUPatch{key(DefaultProfile, DefaultSource): {EPP: ptr(EPPBalancePower)}},
+			map[TableKey]CPUPatch{key(DefaultProfile, OnCharger): {EPP: new(EPPBalancePower)}}, false,
 			[]string{
-				"performance with battery_aware off, performance on slim-tip, max-power with battery_aware off, max-power on slim-tip, custom with battery_aware off, custom on slim-tip: " +
-					"the performance governor requires epp \"performance\" (governor from built-in default, epp from default)",
+				"performance on slim-tip, max-power on slim-tip, custom on slim-tip: " +
+					"the performance governor requires epp \"performance\" (governor from default, epp from default.charger)",
 			},
 		},
 		"source table clash": {
-			map[TableKey]CPUPatch{key(DefaultProfile, OnUSBCRefused): {Governor: ptr(GovernorPerformance)}},
+			map[TableKey]CPUPatch{key(DefaultProfile, OnUSBCRefused): {Governor: new(GovernorPerformance)}}, false,
 			[]string{
-				"low-power on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from built-in low-power)",
-				"balanced on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from built-in balanced.battery)",
+				"low-power on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from low-power)",
+				"balanced on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from balanced.battery)",
 			},
 		},
 		// Valid on slim-tip, which the firmware runs, but invalid in the
 		// source-less cell battery_aware off would read.
 		"source-less cell": {
 			map[TableKey]CPUPatch{
-				key(ForProfile(Custom), DefaultSource): {EPP: ptr(EPPBalancePower)},
-				key(ForProfile(Custom), OnSlimTip):     {EPP: ptr(EPPPerformance)},
-			},
+				key(ForProfile(Custom), DefaultSource): {EPP: new(EPPBalancePower)},
+				key(ForProfile(Custom), OnSlimTip):     {EPP: new(EPPPerformance)},
+			}, false,
 			[]string{"custom with battery_aware off: the performance governor"},
 		},
 	}
 	for name, tt := range tests {
-		_, err := NewConfig(true, true, tt.tables)
+		tables := ppdTables()
+		if tt.replace {
+			tables = map[TableKey]CPUPatch{}
+		}
+		for k, patch := range tt.tables {
+			tables[k] = patch
+		}
+		_, err := NewConfig(true, true, tables)
 		if err == nil {
 			t.Errorf("%s: NewConfig succeeded", name)
 			continue
@@ -253,32 +287,36 @@ func TestNewConfigRejects(t *testing.T) {
 			}
 		}
 	}
-	if _, err := NewConfig(true, true, map[TableKey]CPUPatch{
-		key(DefaultProfile, OnBattery):           {},
-		key(DefaultProfile, OnUSBC):              {},
-		key(ForProfile(MaxPower), OnCharger):     {},
-		key(ForProfile(Balanced), OnUSBCRefused): {},
-	}); err != nil {
+	reachable := ppdTables()
+	for _, k := range []TableKey{
+		key(DefaultProfile, OnBattery), key(DefaultProfile, OnUSBC),
+		key(ForProfile(MaxPower), OnCharger), key(ForProfile(Balanced), OnUSBCRefused),
+	} {
+		reachable[k] = CPUPatch{}
+	}
+	if _, err := NewConfig(true, true, reachable); err != nil {
 		t.Errorf("reachable tables rejected: %v", err)
 	}
 }
 
 func TestConfigDoesNotAlias(t *testing.T) {
-	boost := false
-	tables := map[TableKey]CPUPatch{key(DefaultProfile, DefaultSource): {Boost: &boost}}
+	tables := ppdTables()
+	def := tables[key(DefaultProfile, DefaultSource)]
 	c, err := NewConfig(true, true, tables)
 	if err != nil {
 		t.Fatal(err)
 	}
-	boost = true
+	*def.Boost = false
 	tables[key(DefaultProfile, OnBattery)] = CPUPatch{}
 	for k, patch := range c.Tables() {
-		if k != key(DefaultProfile, DefaultSource) || *patch.Boost {
+		if k == key(DefaultProfile, OnBattery) || k == key(DefaultProfile, DefaultSource) && !*patch.Boost {
 			t.Errorf("config changed with its input: %v %+v", k, patch)
 		}
-		*patch.Boost = true
+		if patch.Boost != nil {
+			*patch.Boost = false
+		}
 	}
-	if c.CPU(Custom, SlimTip).Boost {
+	if !c.CPU(Custom, SlimTip).Boost {
 		t.Error("config changed through Tables")
 	}
 }
@@ -289,5 +327,5 @@ func TestResolvedPanicsOffFirmware(t *testing.T) {
 			t.Error("no panic")
 		}
 	}()
-	DefaultConfig().CPU(Performance, Battery)
+	ppdConfig().CPU(Performance, Battery)
 }

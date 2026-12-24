@@ -58,6 +58,19 @@ func fakeRoot(t *testing.T) string {
 	return root
 }
 
+// installShipped writes the config the package installs to path.
+func installShipped(t *testing.T, path string) []byte {
+	t.Helper()
+	text, err := os.ReadFile("../../dist/pwrd.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, text, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 func TestDaemon(t *testing.T) {
 	addr := bustest.Start(t)
 	bustest.StartPolkit(t, addr)
@@ -65,14 +78,7 @@ func TestDaemon(t *testing.T) {
 	root := fakeRoot(t)
 	dir := t.TempDir()
 	opts := options{root: root, config: filepath.Join(dir, "pwrd.toml"), state: filepath.Join(dir, "state.toml")}
-	// A file written before inheritance, which caps balanced only.
-	oldFormat, err := os.ReadFile("../../internal/config/testdata/v1-capped.toml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(opts.config, oldFormat, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	shipped := installShipped(t, opts.config)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -96,8 +102,8 @@ func TestDaemon(t *testing.T) {
 	if got := read(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_governor"); got != "powersave" {
 		t.Errorf("balanced CPU settings not applied: governor %s", got)
 	}
-	if got := read(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"); got != "4500000" {
-		t.Errorf("balanced cap not applied: max %s", got)
+	if got := read(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"); got != "5462711" {
+		t.Errorf("balanced max = %s, want the hardware maximum", got)
 	}
 	obj := client.Object(api.Name, api.Path)
 	v, err := obj.GetProperty(api.Iface + ".PowerSourceDetectionReason")
@@ -117,9 +123,6 @@ func TestDaemon(t *testing.T) {
 	if got := read(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_governor"); got != "performance" {
 		t.Errorf("governor = %s", got)
 	}
-	if got := read(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"); got != "5462711" {
-		t.Errorf("performance max = %s, want the uncapped hardware maximum", got)
-	}
 	if st, err := os.ReadFile(opts.state); err != nil || !strings.Contains(string(st), `slim-tip = "performance"`) {
 		t.Errorf("state = %q, %v", st, err)
 	}
@@ -128,7 +131,7 @@ func TestDaemon(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("run: %v", err)
 	}
-	if text, err := os.ReadFile(opts.config); err != nil || string(text) != string(oldFormat) {
+	if text, err := os.ReadFile(opts.config); err != nil || string(text) != string(shipped) {
 		t.Errorf("config file changed: %v\n%s", err, text)
 	}
 }
@@ -141,6 +144,7 @@ func TestSecondInstanceRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	installShipped(t, filepath.Join(dir, "c"))
 	err := run(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		options{root: fakeRoot(t), config: filepath.Join(dir, "c"), state: filepath.Join(dir, "s")})
 	if err == nil || !strings.Contains(err.Error(), "already owned") {
@@ -157,6 +161,7 @@ func TestPPDRunningRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	installShipped(t, filepath.Join(dir, "c"))
 	err := run(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
 		options{root: fakeRoot(t), config: filepath.Join(dir, "c"), state: filepath.Join(dir, "s")})
 	if err == nil || !strings.Contains(err.Error(), "power-profiles-daemon") {
@@ -165,18 +170,28 @@ func TestPPDRunningRefused(t *testing.T) {
 }
 
 func TestInvalidConfigStops(t *testing.T) {
-	tests := map[string]struct{ text, want string }{
-		"unknown key": {"version = 1\nbogus = 1\n", "bogus"},
-		// A default epp clashing with the built-in performance governor
+	shipped, err := os.ReadFile("../../dist/pwrd.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]struct {
+		text *string // nil: no file
+		want string
+	}{
+		"no file":     {nil, "pwrd.toml: no such file or directory"},
+		"unknown key": {new("version = 1\nbogus = 1\n"), "bogus"},
+		// A charger epp clashing with the default performance governor
 		// names the cells it breaks and where each setting comes from.
-		"inherited clash": {"version = 1\n[profiles.default]\nepp = \"power\"\n",
-			"performance on slim-tip, max-power with battery_aware off, max-power on slim-tip"},
+		"inherited clash": {new(string(shipped) + "[profiles.default.charger]\nepp = \"power\"\n"),
+			"performance on slim-tip, max-power on slim-tip, custom on slim-tip: the performance governor requires epp \"performance\" (governor from default, epp from default.charger)"},
 	}
 	for name, tt := range tests {
 		dir := t.TempDir()
 		cfg := filepath.Join(dir, "pwrd.toml")
-		if err := os.WriteFile(cfg, []byte(tt.text), 0o644); err != nil {
-			t.Fatal(err)
+		if tt.text != nil {
+			if err := os.WriteFile(cfg, []byte(*tt.text), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		err := run(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)),
 			options{root: fakeRoot(t), config: cfg, state: filepath.Join(dir, "s")})

@@ -26,7 +26,7 @@ func settle(t *testing.T, s State, obs Observation, start float64) State {
 }
 
 func TestStartKeepsFirmwareModeWithoutMemory(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Custom, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Custom, SlimTip})
 	if d := s.Desired(); d.Profile != Custom || d.Running != Custom {
 		t.Errorf("Desired = %+v", d)
 	}
@@ -34,11 +34,11 @@ func TestStartKeepsFirmwareModeWithoutMemory(t *testing.T) {
 
 func TestStartAppliesMemory(t *testing.T) {
 	mem, _ := Memory{}.With(TierBattery, LowPower)
-	s := Start(DefaultConfig(), mem, Observation{Balanced, Battery})
+	s := Start(ppdConfig(), mem, Observation{Balanced, Battery})
 	if got := s.Desired().Profile; got != LowPower {
 		t.Errorf("Desired.Profile = %s, want low-power", got)
 	}
-	cfg := DefaultConfig()
+	cfg := ppdConfig()
 	cfg.RememberProfile = false
 	if got := Start(cfg, mem, Observation{Balanced, Battery}).Desired().Profile; got != Balanced {
 		t.Errorf("memory applied with remember_profile off: %s", got)
@@ -46,7 +46,7 @@ func TestStartAppliesMemory(t *testing.T) {
 }
 
 func TestRunningFollowsFirmwareRule(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Custom, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Custom, SlimTip})
 	s = settle(t, s, Observation{Custom, Battery}, 0)
 	d := s.Desired()
 	if d.Profile != Custom || d.Running != Balanced {
@@ -58,7 +58,7 @@ func TestRunningFollowsFirmwareRule(t *testing.T) {
 }
 
 func TestDebounce(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s, eff := s.Observe(Observation{Balanced, USBC}, at(0))
 	if want := at(0).Add(SourceDebounce); !eff.WakeAt.Equal(want) {
 		t.Fatalf("WakeAt = %v, want %v", eff.WakeAt, want)
@@ -86,7 +86,7 @@ func TestDebounce(t *testing.T) {
 }
 
 func TestRememberProfile(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Performance, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Performance, SlimTip})
 	// Unplug: the selection is inherited and not remembered for battery.
 	s = settle(t, s, Observation{Performance, Battery}, 0)
 	if _, ok := s.Memory().Get(TierBattery); ok {
@@ -117,7 +117,7 @@ func TestRememberProfile(t *testing.T) {
 }
 
 func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, Battery})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, Battery})
 	s, eff, _ := s.SetProfile(Performance)
 	if eff.MemoryChanged {
 		t.Error("performance remembered on battery")
@@ -132,7 +132,7 @@ func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
 }
 
 func TestHolds(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s, perf, err := s.AddHold(Hold{Kind: HoldPerformance, Owner: ":1.1"})
 	if err != nil || perf == 0 {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ func TestHolds(t *testing.T) {
 }
 
 func TestHoldAvailability(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, USBC})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, USBC})
 	if _, _, err := s.AddHold(Hold{Kind: HoldPerformance}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("performance hold on USB-C: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestHoldAvailability(t *testing.T) {
 }
 
 func TestHoldSurvivesUnplug(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
 	s = settle(t, s, Observation{Performance, Battery}, 0)
@@ -182,7 +182,7 @@ func TestHoldSurvivesUnplug(t *testing.T) {
 }
 
 func TestManualChangeReleasesHolds(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
 	s, eff := s.Observe(Observation{Custom, SlimTip}, at(0)) // Fn+Q
@@ -197,7 +197,7 @@ func TestManualChangeReleasesHolds(t *testing.T) {
 }
 
 func TestOverride(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	off := false
 	s, err := s.SetOverride(CPUPatch{Boost: &off})
 	if err != nil {
@@ -236,7 +236,7 @@ func TestOverride(t *testing.T) {
 }
 
 func TestOverrideSetDuringHoldWaits(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s, c, _ := s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
 	epp := EPPPower // valid on balanced's powersave governor, invalid on performance's
@@ -258,13 +258,14 @@ func TestOverrideSetDuringHoldWaits(t *testing.T) {
 }
 
 func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	epp := EPPPower
 	s, _ = s.SetOverride(CPUPatch{EPP: &epp})
 	gov, perf := GovernorPerformance, EPPPerformance
-	cfg, err := NewConfig(true, true, map[TableKey]CPUPatch{
-		{ForProfile(Balanced), DefaultSource}: {Governor: &gov, EPP: &perf},
-	})
+	tables := ppdTables()
+	tables[TableKey{ForProfile(Balanced), DefaultSource}] = CPUPatch{Governor: &gov, EPP: &perf}
+	delete(tables, TableKey{ForProfile(Balanced), OnBattery})
+	cfg, err := NewConfig(true, true, tables)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +276,7 @@ func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
 }
 
 func TestStateIsAValue(t *testing.T) {
-	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
 	s1, _, _ := s.AddHold(Hold{Kind: HoldPerformance})
 	s2, _, _ := s1.AddHold(Hold{Kind: HoldPowerSaver})
 	s1.ReleaseAllHolds()

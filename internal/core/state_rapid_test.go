@@ -15,38 +15,38 @@ var (
 	genSource  = rapid.SampledFrom(Sources[:])
 )
 
-func genPatch(t *rapid.T) CPUPatch {
+// genPatch draws a patch; complete patches set every setting, as the
+// default table must.
+func genPatch(t *rapid.T, complete bool) CPUPatch {
+	set := func(name string) bool { return complete || rapid.Bool().Draw(t, name) }
 	var p CPUPatch
-	if rapid.Bool().Draw(t, "setGov") {
-		g := rapid.SampledFrom([]Governor{Powersave, GovernorPerformance}).Draw(t, "gov")
-		p.Governor = &g
+	if set("setGov") {
+		p.Governor = new(rapid.SampledFrom([]Governor{Powersave, GovernorPerformance}).Draw(t, "gov"))
 	}
-	if rapid.Bool().Draw(t, "setEPP") {
-		e := rapid.SampledFrom([]EPP{EPPDefault, EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower}).Draw(t, "epp")
-		p.EPP = &e
+	if set("setEPP") {
+		p.EPP = new(rapid.SampledFrom([]EPP{EPPDefault, EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower}).Draw(t, "epp"))
 	}
-	if rapid.Bool().Draw(t, "setBoost") {
-		b := rapid.Bool().Draw(t, "boost")
-		p.Boost = &b
+	if set("setBoost") {
+		p.Boost = new(rapid.Bool().Draw(t, "boost"))
 	}
-	if rapid.Bool().Draw(t, "setMin") {
-		m := rapid.SampledFrom([]MinFreq{MinLowest, MinLowestNonlinear}).Draw(t, "min")
-		p.MinFreq = &m
+	if set("setMin") {
+		p.MinFreq = new(rapid.SampledFrom([]MinFreq{MinLowest, MinLowestNonlinear}).Draw(t, "min"))
 	}
-	if rapid.Bool().Draw(t, "setMax") {
-		m := rapid.SampledFrom([]MaxFreq{MaxHardware, {khz: 3_000_000}, {khz: 4_500_000}}).Draw(t, "max")
-		p.MaxFreq = &m
+	if set("setMax") {
+		p.MaxFreq = new(rapid.SampledFrom([]MaxFreq{MaxHardware, {khz: 3_000_000}, {khz: 4_500_000}}).Draw(t, "max"))
 	}
 	return p
 }
 
-// genTables draws a few tables, some of them unreachable.
+// genTables draws a few tables, some of them unreachable, and a default
+// table that is usually complete.
 func genTables(t *rapid.T) map[TableKey]CPUPatch {
-	keys := rapid.SliceOfNDistinct(rapid.SampledFrom(TableKeys), 0, 6, rapid.ID).Draw(t, "keys")
-	tables := make(map[TableKey]CPUPatch, len(keys))
+	keys := rapid.SliceOfNDistinct(rapid.SampledFrom(TableKeys[1:]), 0, 6, rapid.ID).Draw(t, "keys")
+	tables := make(map[TableKey]CPUPatch, len(keys)+1)
 	for _, k := range keys {
-		tables[k] = genPatch(t)
+		tables[k] = genPatch(t, false)
 	}
+	tables[TableKey{}] = genPatch(t, rapid.IntRange(0, 9).Draw(t, "completeDefault") > 0)
 	return tables
 }
 
@@ -182,7 +182,7 @@ func (m *machine) ReleaseOwner(t *rapid.T) {
 }
 
 func (m *machine) SetOverride(t *rapid.T) {
-	if s, err := m.s.SetOverride(genPatch(t)); err == nil {
+	if s, err := m.s.SetOverride(genPatch(t, false)); err == nil {
 		m.s = s
 	}
 }

@@ -106,10 +106,8 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 	if err != nil {
 		return err
 	}
-	if configText != nil {
-		if _, err := config.Parse(configText); err != nil {
-			return fmt.Errorf("%s: %w", opts.config, err)
-		}
+	if _, err := config.Parse(configText); err != nil {
+		return fmt.Errorf("%s: %w", opts.config, err)
 	}
 	memory, err := st.LoadMemory()
 	if err != nil {

@@ -150,6 +150,23 @@ func (p CPUPatch) IsEmpty() bool {
 	return p.Governor == nil && p.EPP == nil && p.Boost == nil && p.MinFreq == nil && p.MaxFreq == nil
 }
 
+// missing names the settings p leaves unset.
+func (p CPUPatch) missing() []string {
+	var out []string
+	for _, f := range []struct {
+		name  string
+		unset bool
+	}{
+		{"governor", p.Governor == nil}, {"epp", p.EPP == nil}, {"boost", p.Boost == nil},
+		{"min_freq", p.MinFreq == nil}, {"max_freq", p.MaxFreq == nil},
+	} {
+		if f.unset {
+			out = append(out, f.name)
+		}
+	}
+	return out
+}
+
 // clone returns a copy that shares no memory with p.
 func (p CPUPatch) clone() CPUPatch {
 	return CPUPatch{Governor: clonePtr(p.Governor), EPP: clonePtr(p.EPP), Boost: clonePtr(p.Boost), MinFreq: clonePtr(p.MinFreq), MaxFreq: clonePtr(p.MaxFreq)}

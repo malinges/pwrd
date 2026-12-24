@@ -98,7 +98,8 @@ func TestSetAndStatus(t *testing.T) {
 
 func TestConfigEdit(t *testing.T) {
 	c, rig, out := setup(t, "y\n")
-	edits := []string{"version = 1\nbogus = 1\n", "# mine\nversion = 1\nbattery_aware = false\n"}
+	mine := "# mine\n" + strings.Replace(enginetest.ConfigText, "battery_aware = true", "battery_aware = false", 1)
+	edits := []string{"version = 1\nbogus = 1\n", mine}
 	c.editor = func(path string) error {
 		next := edits[0]
 		edits = edits[1:]
@@ -111,7 +112,7 @@ func TestConfigEdit(t *testing.T) {
 		t.Errorf("invalid config not reported:\n%s", out)
 	}
 	_, configs := rig.Store.Saved()
-	if len(configs) != 1 || string(configs[0]) != "# mine\nversion = 1\nbattery_aware = false\n" {
+	if len(configs) != 1 || string(configs[0]) != mine {
 		t.Errorf("saved %q", configs)
 	}
 	out.Reset()
@@ -143,10 +144,10 @@ func TestConfigEditStale(t *testing.T) {
 	c.editor = func(path string) error {
 		// Someone else replaces the config while we edit.
 		st := rig.Status()
-		if _, err := rig.Engine.ReplaceConfig(context.Background(), []byte("version = 1\n"), st.Revision); err != nil {
+		if _, err := rig.Engine.ReplaceConfig(context.Background(), []byte("# theirs\n"+enginetest.ConfigText), st.Revision); err != nil {
 			return err
 		}
-		return os.WriteFile(path, []byte("version = 1\nremember_profile = false\n"), 0o600)
+		return os.WriteFile(path, []byte(strings.Replace(enginetest.ConfigText, "remember_profile = true", "remember_profile = false", 1)), 0o600)
 	}
 	err := c.run([]string{"config", "edit"})
 	var de dbus.Error

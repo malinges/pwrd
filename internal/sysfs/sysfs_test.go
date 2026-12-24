@@ -15,6 +15,13 @@ import (
 	"github.com/malinges/pwrd/internal/engine"
 )
 
+// The CPU settings of ppd's mapping.
+var (
+	lowPower    = core.CPUSettings{Governor: core.Powersave, EPP: core.EPPPower, Boost: false, MinFreq: core.MinLowest}
+	balanced    = core.CPUSettings{Governor: core.Powersave, EPP: core.EPPBalancePerformance, Boost: true, MinFreq: core.MinLowestNonlinear}
+	performance = core.CPUSettings{Governor: core.GovernorPerformance, EPP: core.EPPPerformance, Boost: true, MinFreq: core.MinLowestNonlinear}
+)
+
 func writeFile(t *testing.T, root Root, rel, v string) {
 	t.Helper()
 	p := root.path(rel)
@@ -124,7 +131,7 @@ func cpuRoot(t *testing.T, status string) Root {
 func TestCPUApply(t *testing.T) {
 	root := cpuRoot(t, "active")
 	c := CPU{Root: root}
-	s := core.DefaultConfig().CPU(core.LowPower, core.Battery)
+	s := lowPower
 	changes, err := c.Apply(s)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +161,7 @@ func TestCPUApply(t *testing.T) {
 func TestCPUMaxCap(t *testing.T) {
 	root := cpuRoot(t, "active")
 	c := CPU{Root: root}
-	s := core.DefaultConfig().CPU(core.Performance, core.SlimTip)
+	s := performance
 	for _, tt := range []struct {
 		cap  uint32
 		want string
@@ -173,7 +180,7 @@ func TestCPUWritesMaxFirstWhenRaisingMinAboveIt(t *testing.T) {
 	root := cpuRoot(t, "active")
 	writeFile(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq", "1000000")
 	writeFile(t, root, "sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "427803")
-	changes, err := (CPU{Root: root}).Apply(core.DefaultConfig().CPU(core.Balanced, core.SlimTip))
+	changes, err := (CPU{Root: root}).Apply(balanced)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +197,12 @@ func TestCPUWritesMaxFirstWhenRaisingMinAboveIt(t *testing.T) {
 
 func TestCPUNotActive(t *testing.T) {
 	for _, status := range []string{"passive", "guided", "off"} {
-		_, err := (CPU{Root: cpuRoot(t, status)}).Apply(core.DefaultConfig().CPU(core.Balanced, core.SlimTip))
+		_, err := (CPU{Root: cpuRoot(t, status)}).Apply(balanced)
 		if !errors.Is(err, engine.ErrCPUNotManaged) {
 			t.Errorf("%s: %v", status, err)
 		}
 	}
-	if _, err := (CPU{Root: Root(t.TempDir())}).Apply(core.DefaultConfig().CPU(core.Balanced, core.SlimTip)); !errors.Is(err, engine.ErrCPUNotManaged) {
+	if _, err := (CPU{Root: Root(t.TempDir())}).Apply(balanced); !errors.Is(err, engine.ErrCPUNotManaged) {
 		t.Errorf("no amd_pstate: %v", err)
 	}
 }
@@ -203,7 +210,7 @@ func TestCPUNotActive(t *testing.T) {
 func TestCPUMissingAttribute(t *testing.T) {
 	root := cpuRoot(t, "active")
 	os.Remove(root.path("sys/devices/system/cpu/cpufreq/policy1/amd_pstate_lowest_nonlinear_freq"))
-	changes, err := (CPU{Root: root}).Apply(core.DefaultConfig().CPU(core.Balanced, core.SlimTip))
+	changes, err := (CPU{Root: root}).Apply(balanced)
 	if err == nil {
 		t.Fatal("missing attribute not reported")
 	}

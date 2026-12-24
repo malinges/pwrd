@@ -9,22 +9,9 @@ import (
 	"strings"
 )
 
-// Origin is where a resolved setting comes from: a user table, or a built-in one.
-type Origin struct {
-	Table   TableKey
-	BuiltIn bool
-}
-
-func (o Origin) String() string {
-	if o.BuiltIn {
-		return "built-in " + o.Table.String()
-	}
-	return o.Table.String()
-}
-
-// Origins holds the origin of each CPU setting.
+// Origins holds the table each CPU setting comes from.
 type Origins struct {
-	Governor, EPP, Boost, MinFreq, MaxFreq Origin
+	Governor, EPP, Boost, MinFreq, MaxFreq TableKey
 }
 
 // Resolved is a cell's CPU settings, with where each one comes from.
@@ -44,8 +31,6 @@ type Config struct {
 	// on the new source.
 	RememberProfile bool
 
-	// tables holds the user's tables only: the built-ins stay a separate,
-	// lower layer, so writing the config out never promotes them.
 	tables map[TableKey]CPUPatch
 	// cells is indexed by profile, then source. Source 0 is the source-less
 	// cell, read when BatteryAware is off. Cells the firmware never runs
@@ -53,32 +38,12 @@ type Config struct {
 	cells [len(Profiles) + 1][len(Sources) + 1]Resolved
 }
 
-// builtinTables are pwrd's defaults, which match ppd's amd_pstate mapping
-// with no frequency cap. They resolve below every user table.
-var builtinTables = func() map[TableKey]CPUPatch {
-	gov := func(g Governor) *Governor { return &g }
-	epp := func(e EPP) *EPP { return &e }
-	boolean := func(b bool) *bool { return &b }
-	minFreq := func(m MinFreq) *MinFreq { return &m }
-	maxFreq := MaxHardware
-	return map[TableKey]CPUPatch{
-		// The performance settings, so custom and max-power share them.
-		{DefaultProfile, DefaultSource}: {
-			Governor: gov(GovernorPerformance), EPP: epp(EPPPerformance), Boost: boolean(true),
-			MinFreq: minFreq(MinLowestNonlinear), MaxFreq: &maxFreq,
-		},
-		{ForProfile(LowPower), DefaultSource}: {Governor: gov(Powersave), EPP: epp(EPPPower), Boost: boolean(false), MinFreq: minFreq(MinLowest)},
-		{ForProfile(Balanced), DefaultSource}: {Governor: gov(Powersave), EPP: epp(EPPBalancePerformance)},
-		// ppd keys balanced's EPP on UPower's OnBattery, which is false on USB-C.
-		{ForProfile(Balanced), OnBattery}: {EPP: epp(EPPBalancePower)},
-	}
-}()
-
-// NewConfig validates the user's tables, all partial, and resolves every
-// cell the firmware runs. A profile's table is rejected if no source it
-// matches runs that profile, since it could never take effect. Every cell,
-// source-less ones included, must resolve to valid settings whatever
-// batteryAware is, so toggling it can't produce an invalid config.
+// NewConfig validates the tables and resolves every cell the firmware runs.
+// The default table must set every setting, so that every cell resolves
+// completely; the others are partial. A profile's table is rejected if no
+// source it matches runs that profile, since it could never take effect.
+// Every cell, source-less ones included, must resolve to valid settings
+// whatever batteryAware is, so toggling it can't produce an invalid config.
 func NewConfig(batteryAware, rememberProfile bool, tables map[TableKey]CPUPatch) (Config, error) {
 	c := Config{BatteryAware: batteryAware, RememberProfile: rememberProfile, tables: make(map[TableKey]CPUPatch, len(tables))}
 	var errs []error
@@ -91,6 +56,9 @@ func NewConfig(batteryAware, rememberProfile bool, tables map[TableKey]CPUPatch)
 		default:
 			c.tables[k] = patch.clone()
 		}
+	}
+	if missing := c.tables[TableKey{}].missing(); len(missing) > 0 {
+		errs = append(errs, fmt.Errorf("default: %s missing; the default table must set every setting", strings.Join(missing, ", ")))
 	}
 	if len(errs) > 0 {
 		return Config{}, errors.Join(errs...)
@@ -132,34 +100,28 @@ func cellName(p Profile, s Source) string {
 	return p.String() + " on " + s.String()
 }
 
-// resolve fills each setting from the first user table in the chain that
-// sets it, else from the first built-in one. The built-in default table sets
-// everything, so every setting is found.
-func resolve(user map[TableKey]CPUPatch, chain []TableKey) Resolved {
+// resolve fills each setting from the first table in the chain that sets it.
+// Every chain ends with the default table, which sets everything.
+func resolve(tables map[TableKey]CPUPatch, chain []TableKey) Resolved {
 	var r Resolved
-	r.CPU.Governor, r.Origins.Governor = pick(user, chain, func(p CPUPatch) *Governor { return p.Governor })
-	r.CPU.EPP, r.Origins.EPP = pick(user, chain, func(p CPUPatch) *EPP { return p.EPP })
-	r.CPU.Boost, r.Origins.Boost = pick(user, chain, func(p CPUPatch) *bool { return p.Boost })
-	r.CPU.MinFreq, r.Origins.MinFreq = pick(user, chain, func(p CPUPatch) *MinFreq { return p.MinFreq })
-	r.CPU.MaxFreq, r.Origins.MaxFreq = pick(user, chain, func(p CPUPatch) *MaxFreq { return p.MaxFreq })
+	r.CPU.Governor, r.Origins.Governor = pick(tables, chain, func(p CPUPatch) *Governor { return p.Governor })
+	r.CPU.EPP, r.Origins.EPP = pick(tables, chain, func(p CPUPatch) *EPP { return p.EPP })
+	r.CPU.Boost, r.Origins.Boost = pick(tables, chain, func(p CPUPatch) *bool { return p.Boost })
+	r.CPU.MinFreq, r.Origins.MinFreq = pick(tables, chain, func(p CPUPatch) *MinFreq { return p.MinFreq })
+	r.CPU.MaxFreq, r.Origins.MaxFreq = pick(tables, chain, func(p CPUPatch) *MaxFreq { return p.MaxFreq })
 	return r
 }
 
-func pick[T any](user map[TableKey]CPUPatch, chain []TableKey, field func(CPUPatch) *T) (T, Origin) {
-	for _, layer := range []struct {
-		tables  map[TableKey]CPUPatch
-		builtIn bool
-	}{{user, false}, {builtinTables, true}} {
-		for _, k := range chain {
-			if v := field(layer.tables[k]); v != nil {
-				return *v, Origin{Table: k, BuiltIn: layer.builtIn}
-			}
+func pick[T any](tables map[TableKey]CPUPatch, chain []TableKey, field func(CPUPatch) *T) (T, TableKey) {
+	for _, k := range chain {
+		if v := field(tables[k]); v != nil {
+			return *v, k
 		}
 	}
-	panic("core: the built-in default table is incomplete")
+	panic("core: config built outside NewConfig: incomplete default table")
 }
 
-// Tables yields the user's tables in canonical order (see TableKeys).
+// Tables yields the tables in canonical order (see TableKeys).
 func (c Config) Tables() iter.Seq2[TableKey, CPUPatch] {
 	return func(yield func(TableKey, CPUPatch) bool) {
 		for _, k := range TableKeys {
@@ -185,13 +147,3 @@ func (c Config) Resolved(p Profile, s Source) Resolved {
 // CPU returns the settings for running profile p on source s, honouring
 // BatteryAware. The firmware must run p on s.
 func (c Config) CPU(p Profile, s Source) CPUSettings { return c.Resolved(p, s).CPU }
-
-// DefaultConfig is the built-in tables alone, so pwrd behaves like the stock
-// system out of the box.
-func DefaultConfig() Config {
-	c, err := NewConfig(true, true, nil)
-	if err != nil {
-		panic(err)
-	}
-	return c
-}

@@ -1,0 +1,11 @@
+shipped low-power battery: powersave power false lowest max
+shipped balanced battery: powersave balance_power true lowest_nonlinear max
+shipped low-power usb-c-refused: powersave power false lowest max
+shipped balanced usb-c-refused: powersave balance_power true lowest_nonlinear max
+shipped low-power usb-c: powersave power false lowest max
+shipped balanced usb-c: powersave balance_performance true lowest_nonlinear max
+shipped low-power slim-tip: powersave power false lowest max
+shipped balanced slim-tip: powersave balance_performance true lowest_nonlinear max
+shipped performance slim-tip: performance performance true lowest_nonlinear max
+shipped max-power slim-tip: performance performance true lowest_nonlinear max
+shipped custom slim-tip: performance performance true lowest_nonlinear max

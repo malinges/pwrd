@@ -27,31 +27,22 @@ func sourceDistance(scope SourceScope, s Source) (int, bool) {
 }
 
 // refPick picks the applicable table of lowest rank that sets the field:
-// user before built-in, then closer source, then the profile's own table
-// before the default one.
-func refPick[T any](user map[TableKey]CPUPatch, p Profile, s Source, field func(CPUPatch) *T) (T, Origin) {
-	var best Origin
+// closer source first, then the profile's own table before the default one.
+func refPick[T any](tables map[TableKey]CPUPatch, p Profile, s Source, field func(CPUPatch) *T) (T, TableKey) {
+	var best TableKey
 	var bestV *T
 	bestRank := 1000
-	for _, layer := range []struct {
-		tables  map[TableKey]CPUPatch
-		builtIn bool
-	}{{user, false}, {builtinTables, true}} {
-		for k, patch := range layer.tables {
-			dist, ok := sourceDistance(k.Source, s)
-			if !ok || (k.Profile != DefaultProfile && k.Profile != ForProfile(p)) || field(patch) == nil {
-				continue
-			}
-			rank := dist * 10
-			if layer.builtIn {
-				rank += 100
-			}
-			if k.Profile == DefaultProfile {
-				rank++
-			}
-			if rank < bestRank {
-				bestRank, best, bestV = rank, Origin{Table: k, BuiltIn: layer.builtIn}, field(patch)
-			}
+	for k, patch := range tables {
+		dist, ok := sourceDistance(k.Source, s)
+		if !ok || (k.Profile != DefaultProfile && k.Profile != ForProfile(p)) || field(patch) == nil {
+			continue
+		}
+		rank := dist * 10
+		if k.Profile == DefaultProfile {
+			rank++
+		}
+		if rank < bestRank {
+			bestRank, best, bestV = rank, k, field(patch)
 		}
 	}
 	return *bestV, best
@@ -81,17 +72,24 @@ func refReachable(k TableKey) bool {
 	return false
 }
 
-// NewConfig accepts exactly the tables whose cells all resolve to valid
-// settings, and resolves them as the reference does.
+// NewConfig accepts exactly the tables with a complete default and whose
+// cells all resolve to valid settings, and resolves them as the reference does.
 func TestResolutionMatchesReference(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		tables := genTables(t)
 		batteryAware := rapid.Bool().Draw(t, "batteryAware")
 		c, err := NewConfig(batteryAware, false, tables)
 
-		wantErr := false
+		def := tables[TableKey{}]
+		wantErr := def.Governor == nil || def.EPP == nil || def.Boost == nil || def.MinFreq == nil || def.MaxFreq == nil
 		for k := range tables {
 			wantErr = wantErr || !refReachable(k)
+		}
+		if wantErr {
+			if err == nil {
+				t.Fatal("NewConfig accepted an incomplete default or unreachable table")
+			}
+			return
 		}
 		for _, p := range Profiles {
 			wantErr = wantErr || refResolve(tables, p, 0).CPU.Validate() != nil

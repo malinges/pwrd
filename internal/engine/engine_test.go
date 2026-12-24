@@ -5,6 +5,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -40,7 +41,7 @@ func TestStartupSubscribesBeforeReading(t *testing.T) {
 				t.Fatalf("event %d = %q, want %q (all: %v)", i, got[i], w, got)
 			}
 		}
-		if got := r.CPU.Get(); got != core.DefaultConfig().CPU(core.Balanced, core.SlimTip) {
+		if got := r.CPU.Get(); got != enginetest.Config().CPU(core.Balanced, core.SlimTip) {
 			t.Errorf("CPU = %+v", got)
 		}
 	})
@@ -93,7 +94,7 @@ func TestSourceDebounceAndMemory(t *testing.T) {
 		if st.Source != core.Battery || r.Profile.Get() != core.LowPower {
 			t.Fatalf("after debounce: source %s, profile %s", st.Source, r.Profile.Get())
 		}
-		if st.Desired.CPU != core.DefaultConfig().CPU(core.LowPower, core.Battery) {
+		if st.Desired.CPU != enginetest.Config().CPU(core.LowPower, core.Battery) {
 			t.Errorf("CPU = %+v", st.Desired.CPU)
 		}
 	})
@@ -252,10 +253,10 @@ func TestReplaceConfig(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Start()
 		st := status(t, r)
-		if st.Revision != engine.RevisionOf(config.Format(core.DefaultConfig())) {
+		if st.Revision != engine.RevisionOf([]byte(enginetest.ConfigText)) {
 			t.Fatalf("revision of defaults = %s", st.Revision)
 		}
-		text := []byte("version = 1\n# mine\n[profiles.balanced]\ngovernor = \"powersave\"\nepp = \"power\"\nboost = false\nmin_freq = \"lowest\"\nmax_freq = 3000000\n")
+		text := []byte(enginetest.ConfigText + "# mine\n[profiles.balanced.charger]\nepp = \"power\"\nmax_freq = 3000000\n")
 		if _, err := r.Engine.ReplaceConfig(ctx, text, "stale"); !errors.Is(err, engine.ErrStaleRevision) {
 			t.Errorf("stale: %v", err)
 		}
@@ -274,7 +275,7 @@ func TestReplaceConfig(t *testing.T) {
 			t.Errorf("CPU = %+v", got)
 		}
 		r.Store.SetErr(errors.New("EROFS"))
-		if _, err := r.Engine.ReplaceConfig(ctx, config.Format(core.DefaultConfig()), rev); !errors.Is(err, engine.ErrNotSaved) {
+		if _, err := r.Engine.ReplaceConfig(ctx, []byte(enginetest.ConfigText), rev); !errors.Is(err, engine.ErrNotSaved) {
 			t.Errorf("save failure: %v", err)
 		}
 		if st := status(t, r); st.Revision != rev {
@@ -318,7 +319,13 @@ func TestReplaceConfigInherits(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Start()
 		text := []byte(`version = 1
+battery_aware = true
+remember_profile = true
 [profiles.default]
+governor = "powersave"
+epp = "balance_performance"
+boost = true
+min_freq = "lowest_nonlinear"
 max_freq = 4000000
 [profiles.default.charger]
 boost = false
@@ -356,4 +363,30 @@ func TestCommandsWaitForReady(t *testing.T) {
 			t.Errorf("before Run: %v", err)
 		}
 	})
+}
+
+// The rig's config is a copy of the shipped one, and resolves alike.
+func TestRigConfigIsShipped(t *testing.T) {
+	text, err := os.ReadFile("../../dist/pwrd.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shipped, err := config.Parse(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig := enginetest.Config()
+	if shipped.BatteryAware != rig.BatteryAware || shipped.RememberProfile != rig.RememberProfile {
+		t.Error("flags differ")
+	}
+	for _, aware := range []bool{true, false} {
+		shipped.BatteryAware, rig.BatteryAware = aware, aware
+		for _, s := range core.Sources {
+			for _, p := range s.Available() {
+				if got, want := rig.Resolved(p, s), shipped.Resolved(p, s); got != want {
+					t.Errorf("battery_aware %t, %s on %s: rig %+v, shipped %+v", aware, p, s, got, want)
+				}
+			}
+		}
+	}
 }

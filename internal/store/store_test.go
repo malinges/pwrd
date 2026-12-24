@@ -123,8 +123,8 @@ func TestStore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".state.toml.tmp-123")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("stale temp file kept")
 	}
-	if text, err := s.LoadConfig(); text != nil || err != nil {
-		t.Errorf("LoadConfig without file = %q, %v", text, err)
+	if _, err := s.LoadConfig(); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("LoadConfig without file: %v", err)
 	}
 	if m, err := s.LoadMemory(); m != (core.Memory{}) || err != nil {
 		t.Errorf("LoadMemory without file = %v, %v", m, err)

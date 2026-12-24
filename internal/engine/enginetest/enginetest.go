@@ -10,9 +10,48 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/core"
 	"github.com/malinges/pwrd/internal/engine"
 )
+
+// ConfigText is the config the rig starts with: ppd's amd_pstate mapping, as
+// dist/pwrd.toml ships it. It is a copy, because tests compiled into the
+// package run without the source tree; a test in package engine checks that
+// both resolve alike.
+const ConfigText = `version = 1
+battery_aware = true
+remember_profile = true
+
+[profiles.default]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.low-power]
+governor = "powersave"
+epp = "power"
+boost = false
+min_freq = "lowest"
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+
+[profiles.balanced.battery]
+epp = "balance_power"
+`
+
+// Config is ConfigText, parsed.
+func Config() core.Config {
+	c, err := config.Parse([]byte(ConfigText))
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
 
 // EventLog records port calls in order.
 type EventLog struct {
@@ -261,7 +300,7 @@ func New(t testing.TB, p core.Profile, src core.Source, mem core.Memory) *Rig {
 	r.Power = &Sensor[engine.PowerReading]{v: EC(src), events: ev, name: "power"}
 	r.Writer = &Writer{target: r.Profile}
 	e, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Writer: r.Writer, Store: r.Store,
-		Memory: mem, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		ConfigText: []byte(ConfigText), Memory: mem, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

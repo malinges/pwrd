@@ -35,39 +35,36 @@ func mustParse(t *testing.T, text []byte) core.Config {
 	return c
 }
 
-// Files written before inheritance resolve as they did then. The golden file
-// was captured with the old per-tier code.
-func TestOldFormatGolden(t *testing.T) {
-	var got strings.Builder
-	for _, name := range []string{"v1-example", "v1-capped", "v1-tiers"} {
-		text, err := os.ReadFile("testdata/" + name + ".toml")
-		if err != nil {
-			t.Fatal(err)
-		}
-		got.WriteString(cells(name, mustParse(t, text)))
-	}
-	want, err := os.ReadFile("testdata/resolved.golden")
+// head is the start of a minimal valid file: the top-level keys and a
+// complete default table.
+const head = `version = 1
+battery_aware = true
+remember_profile = true
+[profiles.default]
+governor = "powersave"
+epp = "balance_performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+`
+
+// The shipped file matches ppd's amd_pstate mapping. The golden file was
+// captured from pwrd's compiled-in defaults before they moved to the file.
+func TestShippedConfig(t *testing.T) {
+	text, err := os.ReadFile("../../dist/pwrd.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.String() != string(want) {
-		t.Errorf("resolved cells differ from the golden file:\n got:\n%s\nwant:\n%s", got.String(), want)
-	}
-}
-
-func TestExampleIsDefault(t *testing.T) {
-	text, err := os.ReadFile("../../docs/examples/pwrd.toml")
+	c := mustParse(t, text)
+	want, err := os.ReadFile("testdata/shipped.golden")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := mustParse(t, text); !reflect.DeepEqual(got, core.DefaultConfig()) {
-		t.Errorf("example differs from DefaultConfig:\n%s", Format(got))
+	if got := cells("shipped", c); got != string(want) {
+		t.Errorf("resolved cells differ from the golden file:\n got:\n%s\nwant:\n%s", got, want)
 	}
-}
-
-func TestMinimal(t *testing.T) {
-	if got := mustParse(t, []byte("version = 1\n")); !reflect.DeepEqual(got, core.DefaultConfig()) {
-		t.Error("version-only config differs from defaults")
+	if !c.BatteryAware || !c.RememberProfile {
+		t.Error("shipped flags are not ppd's")
 	}
 }
 
@@ -85,7 +82,11 @@ min_freq = "lowest"
 [profiles.balanced]
 max_freq = 4500000
 [profiles.default]
+governor = "powersave"
+epp = "power"
 boost = true
+min_freq = "lowest_nonlinear"
+max_freq = 3000000
 [profiles.low-power.battery]
 [profiles.performance]
 `
@@ -95,7 +96,11 @@ battery_aware = false
 remember_profile = false
 
 [profiles.default]
+governor = "powersave"
+epp = "power"
 boost = true
+min_freq = "lowest_nonlinear"
+max_freq = 3000000
 
 [profiles.default.charger]
 min_freq = "lowest"
@@ -120,21 +125,15 @@ boost = false
 	if got := c.CPU(core.Balanced, core.Battery).MaxFreq.String(); got != "4500000" {
 		t.Errorf("max_freq = %s", got)
 	}
-
-	wantDefault := header + "\nversion = 1\nbattery_aware = true\nremember_profile = true\n"
-	if got := string(Format(core.DefaultConfig())); got != wantDefault {
-		t.Errorf("Format(DefaultConfig()):\n%s\nwant:\n%s", got, wantDefault)
-	}
 }
 
 func TestPartialTablesInherit(t *testing.T) {
-	c := mustParse(t, []byte(`version = 1
-[profiles.default]
-max_freq = 4000000
-[profiles.default.battery]
+	c := mustParse(t, []byte(head+`[profiles.default.battery]
 boost = false
 [profiles.balanced.usb-c-refused]
 epp = "power"
+[profiles.balanced]
+max_freq = 4000000
 `))
 	bal := c.Resolved(core.Balanced, core.USBCRefused)
 	if bal.CPU.EPP != core.EPPPower || bal.CPU.Boost || bal.CPU.MaxFreq.String() != "4000000" || bal.CPU.Governor != core.Powersave {
@@ -143,28 +142,33 @@ epp = "power"
 	if got := bal.Origins.Boost.String(); got != "default.battery" {
 		t.Errorf("boost from %s", got)
 	}
-	if got := c.CPU(core.Balanced, core.Battery).EPP; got != core.EPPBalancePower {
-		t.Errorf("balanced on battery: epp %s, want the built-in balance_power", got)
+	if got := c.CPU(core.LowPower, core.USBC); got.MaxFreq != core.MaxHardware || !got.Boost {
+		t.Errorf("low-power on usb-c = %+v, want the default table's", got)
 	}
 }
 
 func TestParseErrors(t *testing.T) {
+	flags := "version = 1\nbattery_aware = true\nremember_profile = true\n"
 	tests := map[string]struct{ text, want string }{
 		"no version":           {"battery_aware = true\n", "version: missing"},
 		"future version":       {"version = 2\n", "only version 1"},
-		"unknown key":          {"version = 1\nbatery_aware = true\n", "batery_aware"},
-		"unknown profile":      {"version = 1\n[profiles.quiet]\nboost = true\n", "profiles.quiet: unknown platform profile"},
-		"bad epp":              {"version = 1\n[profiles.low-power]\nepp = \"fast\"\n", "profiles.low-power: unknown epp"},
-		"bad source epp":       {"version = 1\n[profiles.default.charger]\nepp = \"fast\"\n", "profiles.default.charger: unknown epp"},
-		"bad max":              {"version = 1\n[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
-		"negative max":         {"version = 1\n[profiles.low-power]\nmax_freq = -1\n", "out of range"},
-		"float max":            {"version = 1\n[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
-		"unreachable":          {"version = 1\n[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
-		"unreachable refused":  {"version = 1\n[profiles.custom.usb-c-refused]\nboost = false\n", "never runs"},
-		"governor epp":         {"version = 1\n[profiles.low-power]\ngovernor = \"performance\"\n", "low-power with battery_aware off, low-power on battery"},
-		"inherited clash":      {"version = 1\n[profiles.default]\nepp = \"power\"\n", "(governor from built-in default, epp from default)"},
-		"default source table": {"version = 1\n[profiles.balanced.default]\nboost = false\n", "profiles.balanced.default"},
-		"unknown source":       {"version = 1\n[profiles.balanced.ac]\nboost = false\n", "ac"},
+		"no battery_aware":     {"version = 1\nremember_profile = true\n", "battery_aware: missing"},
+		"no remember_profile":  {"version = 1\nbattery_aware = true\n", "remember_profile: missing"},
+		"no default":           {flags, "default: governor, epp, boost, min_freq, max_freq missing"},
+		"incomplete default":   {flags + "[profiles.default]\nboost = true\n", "default: governor, epp, min_freq, max_freq missing"},
+		"unknown key":          {head + "batery_aware = true\n", "batery_aware"},
+		"unknown profile":      {head + "[profiles.quiet]\nboost = true\n", "profiles.quiet: unknown platform profile"},
+		"bad epp":              {head + "[profiles.low-power]\nepp = \"fast\"\n", "profiles.low-power: unknown epp"},
+		"bad source epp":       {head + "[profiles.default.charger]\nepp = \"fast\"\n", "profiles.default.charger: unknown epp"},
+		"bad max":              {head + "[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
+		"negative max":         {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
+		"float max":            {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
+		"unreachable":          {head + "[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
+		"unreachable refused":  {head + "[profiles.custom.usb-c-refused]\nboost = false\n", "never runs"},
+		"governor epp":         {head + "[profiles.low-power]\ngovernor = \"performance\"\n", "low-power with battery_aware off, low-power on battery"},
+		"inherited clash":      {head + "[profiles.custom]\ngovernor = \"performance\"\n", "custom with battery_aware off, custom on slim-tip: the performance governor requires epp \"performance\" (governor from custom, epp from default)"},
+		"default source table": {head + "[profiles.balanced.default]\nboost = false\n", "profiles.balanced.default"},
+		"unknown source":       {head + "[profiles.balanced.ac]\nboost = false\n", "ac"},
 		"wrong type":           {"version = 1\nbattery_aware = \"yes\"\n", ""},
 	}
 	for name, tt := range tests {
@@ -180,17 +184,18 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestFormatResolved(t *testing.T) {
-	text := "version = 1\n[profiles.default]\nmax_freq = 4000000\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n"
+	text := head + "[profiles.default.charger]\nmax_freq = 4000000\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n[profiles.custom]\ngovernor = \"performance\"\nepp = \"performance\"\n"
 	got := string(FormatResolved(mustParse(t, []byte(text))))
 	for _, want := range []string{
 		`[balanced.usb-c-refused]
-governor = "powersave"         # from built-in balanced
+governor = "powersave"         # from default
 epp = "power"                  # from balanced.usb-c-refused
-boost = true                   # from built-in default
-min_freq = "lowest_nonlinear"  # from built-in default
-max_freq = 4000000             # from default
+boost = true                   # from default
+min_freq = "lowest_nonlinear"  # from default
+max_freq = "max"               # from default
 `,
-		"[custom.slim-tip]\ngovernor = \"performance\"       # from built-in default\n",
+		"[custom.slim-tip]\ngovernor = \"performance\"       # from custom\n",
+		"[low-power.usb-c]\ngovernor = \"powersave\"         # from default\nepp = \"balance_performance\"    # from default\nboost = true                   # from default\nmin_freq = \"lowest_nonlinear\"  # from default\nmax_freq = 4000000             # from default.charger\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("FormatResolved lacks:\n%s\ngot:\n%s", want, got)
@@ -201,37 +206,45 @@ max_freq = 4000000             # from default
 		t.Errorf("%d blocks, want 11", n)
 	}
 
-	off := string(FormatResolved(mustParse(t, []byte(strings.Replace(text, "version = 1\n", "version = 1\nbattery_aware = false\n", 1)))))
+	off := string(FormatResolved(mustParse(t, []byte(strings.Replace(text, "battery_aware = true", "battery_aware = false", 1)))))
 	if n := strings.Count(off, "\n["); n != len(core.Profiles) || !strings.Contains(off, "[balanced]\ngovernor") ||
-		!strings.Contains(off, `epp = "balance_performance"    # from built-in balanced`) {
+		!strings.Contains(off, `max_freq = "max"               # from default`) || strings.Contains(off, "charger") {
 		t.Errorf("battery_aware off:\n%s", off)
 	}
 }
 
-func genPatch(t *rapid.T) core.CPUPatch {
-	var p core.CPUPatch
-	if rapid.Bool().Draw(t, "setGov") {
-		g := rapid.SampledFrom([]core.Governor{core.Powersave, core.GovernorPerformance}).Draw(t, "gov")
-		p.Governor = &g
-	}
-	if rapid.Bool().Draw(t, "setEPP") {
-		e := rapid.SampledFrom([]core.EPP{core.EPPDefault, core.EPPPerformance, core.EPPBalancePerformance, core.EPPBalancePower, core.EPPPower}).Draw(t, "epp")
-		p.EPP = &e
-	}
-	if rapid.Bool().Draw(t, "setBoost") {
-		b := rapid.Bool().Draw(t, "boost")
-		p.Boost = &b
-	}
-	if rapid.Bool().Draw(t, "setMin") {
-		m := rapid.SampledFrom([]core.MinFreq{core.MinLowest, core.MinLowestNonlinear}).Draw(t, "min")
-		p.MinFreq = &m
-	}
-	if rapid.Bool().Draw(t, "setMax") {
-		m := core.MaxHardware
+var (
+	genGovernor = rapid.SampledFrom([]core.Governor{core.Powersave, core.GovernorPerformance})
+	genEPP      = rapid.SampledFrom([]core.EPP{core.EPPDefault, core.EPPPerformance, core.EPPBalancePerformance, core.EPPBalancePower, core.EPPPower})
+	genMinFreq  = rapid.SampledFrom([]core.MinFreq{core.MinLowest, core.MinLowestNonlinear})
+	genMaxFreq  = rapid.Custom(func(t *rapid.T) core.MaxFreq {
 		if khz := rapid.Uint32().Draw(t, "khz"); khz != 0 {
-			m, _ = core.MaxKHz(khz)
+			m, _ := core.MaxKHz(khz)
+			return m
 		}
-		p.MaxFreq = &m
+		return core.MaxHardware
+	})
+)
+
+// genPatch draws a patch; complete patches set every setting, as the
+// default table must.
+func genPatch(t *rapid.T, complete bool) core.CPUPatch {
+	set := func(name string) bool { return complete || rapid.Bool().Draw(t, name) }
+	var p core.CPUPatch
+	if set("setGov") {
+		p.Governor = new(genGovernor.Draw(t, "gov"))
+	}
+	if set("setEPP") {
+		p.EPP = new(genEPP.Draw(t, "epp"))
+	}
+	if set("setBoost") {
+		p.Boost = new(rapid.Bool().Draw(t, "boost"))
+	}
+	if set("setMin") {
+		p.MinFreq = new(genMinFreq.Draw(t, "min"))
+	}
+	if set("setMax") {
+		p.MaxFreq = new(genMaxFreq.Draw(t, "max"))
 	}
 	return p
 }
@@ -239,11 +252,11 @@ func genPatch(t *rapid.T) core.CPUPatch {
 // Every valid config survives Format and Parse unchanged.
 func TestFormatRoundTrip(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		keys := rapid.SliceOfNDistinct(rapid.SampledFrom(core.TableKeys), 0, 6, rapid.ID).Draw(t, "keys")
-		tables := map[core.TableKey]core.CPUPatch{}
+		keys := rapid.SliceOfNDistinct(rapid.SampledFrom(core.TableKeys[1:]), 0, 6, rapid.ID).Draw(t, "keys")
+		tables := map[core.TableKey]core.CPUPatch{{}: genPatch(t, true)}
 		for _, k := range keys {
 			// Parse drops empty tables, which mean nothing.
-			if p := genPatch(t); !p.IsEmpty() {
+			if p := genPatch(t, false); !p.IsEmpty() {
 				tables[k] = p
 			}
 		}
@@ -259,15 +272,13 @@ func TestFormatRoundTrip(t *testing.T) {
 }
 
 func FuzzParse(f *testing.F) {
-	for _, name := range []string{"../../docs/examples/pwrd.toml", "testdata/v1-capped.toml", "testdata/v1-tiers.toml"} {
-		text, err := os.ReadFile(name)
-		if err != nil {
-			f.Fatal(err)
-		}
-		f.Add(text)
+	shipped, err := os.ReadFile("../../dist/pwrd.toml")
+	if err != nil {
+		f.Fatal(err)
 	}
-	f.Add([]byte("version = 1\n"))
-	f.Add([]byte("version = 1\n[profiles.default]\nmax_freq = 4000000\n[profiles.default.charger]\nboost = true\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n"))
+	f.Add(shipped)
+	f.Add([]byte(head))
+	f.Add([]byte(head + "[profiles.default.charger]\nboost = false\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		c, err := Parse(b)
 		if err != nil {

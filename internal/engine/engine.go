@@ -33,8 +33,7 @@ type Options struct {
 	Writer  ProfileWriter
 	Store   Store
 
-	// ConfigText is the config file's content, already known to parse
-	// (nil when there is no file: the defaults apply).
+	// ConfigText is the config file's content, already known to parse.
 	ConfigText []byte
 	Memory     core.Memory
 
@@ -114,9 +113,6 @@ func (e *Engine) notify() {
 // and commands until ctx is done. It returns an error only if startup fails.
 func (e *Engine) Run(ctx context.Context) error {
 	text := e.opts.ConfigText
-	if text == nil {
-		text = config.Format(core.DefaultConfig())
-	}
 	cfg, err := config.Parse(text)
 	if err != nil {
 		return fmt.Errorf("config: %w", err)

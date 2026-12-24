@@ -36,14 +36,9 @@ func New(configPath, statePath string) (*Store, error) {
 	return s, nil
 }
 
-// LoadConfig returns the config file's content, or nil if there is none.
-func (s *Store) LoadConfig() ([]byte, error) {
-	b, err := os.ReadFile(s.ConfigPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return b, err
-}
+// LoadConfig returns the config file's content. The file must exist: pwrd
+// has no built-in config.
+func (s *Store) LoadConfig() ([]byte, error) { return os.ReadFile(s.ConfigPath) }
 
 // LoadMemory returns the saved per-source memory, empty if there is none.
 func (s *Store) LoadMemory() (core.Memory, error) {
