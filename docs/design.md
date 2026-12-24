@@ -1,4 +1,4 @@
-# pwrd: power control daemon, design (v23)
+# pwrd: power control daemon, design (v24)
 
 ## Principles
 - Idiomatic at every layer.
@@ -79,7 +79,7 @@
   - The EC read sits behind the PowerSource `Sensor` port, in its own adapter, which works as an anti-corruption layer: offsets specific to this model never leave it.
 - A source change only counts once the reading has been stable for about 2 s. *Why:* USB-C takes about 1 s to bring both signals up and sends a burst of uevents.
 - **Allowed modes:** the slim-tip charger allows all of them. USB-C and battery allow only low-power and balanced.
-- **Sources:** `battery`, `usb-c-refused` (connected, refused by the firmware), `usb-c` and `slim-tip` (with or without USB-C). The CPU mapping and the per-source memory use three **tiers**, `battery`, `usb-c` and `slim-tip`, with `usb-c-refused` in the battery tier. *Why:* a refused charger behaves exactly like battery, so a separate column could only drift out of sync, while status still names it.
+- **Sources:** `battery`, `usb-c-refused` (connected, refused by the firmware), `usb-c` and `slim-tip` (with or without USB-C). The per-source memory uses three **tiers**, `battery`, `usb-c` and `slim-tip`, with `usb-c-refused` in the battery tier. *Why:* a refused charger behaves exactly like battery, so a separate memory would make plugging a useless charger switch profiles, while status still names it. The CPU mapping inherits along source chains instead (see Policy).
 - **Running profile = selected profile if allowed on the current source, otherwise balanced.** This is a pure core function that mirrors the firmware.
   - *Why:* the profile file only shows the selection, and nothing else reports what the firmware is actually running.
   - The CPU mapping is applied to the running profile. *Why:* on battery with custom selected, the firmware runs balanced, so balanced CPU settings are the ones that match.
@@ -87,14 +87,21 @@
 
 ## Policy
 - **CPU mapping:** profile × source → governor, EPP, boost, min_freq and max_freq. pwrd owns max freq. *Why:* everything lives in one place, and per-source caps become possible.
-- **Built-in default config matches ppd's amd_pstate mapping, with no frequency cap.** *Why:* pwrd works out of the box like the stock system it replaces. Personal tuning, such as performance governor and EPP in balanced, belongs in the user's config only.
-
-  - low-power: powersave governor, EPP power, boost off, min freq lowest.
-  - balanced: powersave governor, EPP balance_performance on the slim-tip charger and on USB-C, balance_power on battery, boost on, min freq lowest nonlinear. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
-  - performance, custom and max-power: performance governor, EPP performance, boost on, min freq lowest nonlinear.
-  Max freq is `max` in every mode.
+- **The mapping is a set of partial tables with inheritance.** A cell (profile, source) resolves each setting separately.
+  - **Tables:** `[profiles.<profile>]` and `[profiles.default]`, each with optional source sub-tables for `battery`, `usb-c-refused`, `usb-c`, `slim-tip` and `charger`. `charger` matches `usb-c` and `slim-tip` only; a refused charger isn't one. `[profiles.<profile>.default]` isn't accepted: it would be a second spelling of `[profiles.<profile>]`.
+  - **Source chains:** `usb-c-refused` → `battery` → (none); `usb-c` → `charger` → (none); `slim-tip` → `charger` → (none).
+  - **Precedence: the closer source match wins; at the same source level, the specific profile beats `default`.** For balanced on `usb-c-refused` the order is `balanced.usb-c-refused`, `default.usb-c-refused`, `balanced.battery`, `default.battery`, `balanced`, `default`. *Why:* a source table states a condition and a profile table a default, so a global rule such as `default.battery` with `boost = false` holds unless a profile says otherwise for that same source.
+  - **Two layers: the user's tables, then the built-in ones.** A setting comes from the first user table in the chain that sets it, and only then from the built-in chain. *Why:* anything the user writes beats anything built in, so a lone `[profiles.default]` holds everywhere, and nobody needs to know how the built-ins are laid out.
+  - **Validation runs on every resolved cell** the firmware runs, plus each profile's source-less cell (read when `battery_aware` is off), whatever `battery_aware` is. An error names the cells and the tables the clashing settings came from, for example a user `default` with `epp = "balance_power"` under the built-in performance governor. pwrd never guesses which one to drop. *Why the source-less cells too:* toggling `battery_aware` through ppd can't land on an invalid config. Inherited values reaching a cell the firmware never runs are harmless.
+  - **An explicit profile table is an error only if no source it matches runs that profile:** `custom.charger` is valid because the slim tip runs custom; `custom.usb-c` and `performance.battery` are errors. `default.*` tables never are.
+  - **`pwrctl config show --resolved`** prints every cell the firmware runs and the table each setting comes from. It parses the config with the daemon's own package, so no D-Bus method is needed. *Why:* key-level merging across two axes is otherwise hard to trace.
+- **Built-in defaults match ppd's amd_pstate mapping, with no frequency cap.** *Why:* pwrd works out of the box like the stock system it replaces. Personal tuning, such as performance governor and EPP in balanced, belongs in the user's config only. They are tables of the same model, below the user's:
+  - `default`: performance governor, EPP performance, boost on, min freq lowest nonlinear, max freq `max`. *Why in default:* performance, custom and max-power share them, and so would any profile without its own table.
+  - `low-power`: powersave governor, EPP power, boost off, min freq lowest.
+  - `balanced`: powersave governor, EPP balance_performance; `balanced.battery`: EPP balance_power. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
+  - The config keeps the user's tables apart from the built-ins, and the canonical form writes only the user's. *Why:* written into the file, the built-ins would become user tables and change the precedence.
 - **Frequencies are symbolic in config:** min is `lowest` or `lowest_nonlinear`, max is `max` or a kHz value. They're resolved against sysfs at apply time, *after* boost is written, because `cpuinfo_max_freq` drops to nominal when boost is off. *Why:* writing a max that was read while boost was off would keep the cap at the nominal clock once boost comes back on.
-- **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, the CPU lookup always uses the slim-tip entry, whatever the source. This is exactly ppd's semantics: its drivers stop tracking battery when the flag is off. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
+- **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, every cell reads its profile's source-less chain (`<profile>`, `default`, then the built-ins): every source table is skipped. This is ppd's semantics, where the drivers stop tracking battery when the flag is off; "not battery aware" means no source condition applies, rather than picking one of the two AC sources. Out of the box it's identical, since the built-ins have no charger tables. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
 - **Charger rules** are the per-source memory, switched by `remember_profile` (default true). *Why that name:* the memory isn't strictly per source (a refused charger shares battery's), so the key names what it does, not its granularity. *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
 - **Charger rules have no default profiles.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
 - **What gets remembered:** the selection made while on a source, and only modes that source allows. A choice made while a source change is still debouncing isn't remembered. *Why:* it belongs to neither source with certainty.
@@ -152,8 +159,9 @@
 
 ## Storage
 - **Config:** `/etc/pwrd/pwrd.toml` holds the user's intent: mappings and rules.
-  - **TOML**, decoded strictly with `github.com/pelletier/go-toml/v2` (`DisallowUnknownFields`), then parsed into typed values through `core.Validate`.
-  - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_profile`, then one `[profiles.<profile>]` table per platform profile with all five settings, and optional `[profiles.<profile>.<tier>]` sub-tables overriding some of them. A missing profile table keeps its built-in default. A sub-table for a tier that never runs the profile (performance on battery) is an error. *Why:* the common case stays short, nothing merges implicitly inside a table, and a setting that could never take effect is caught at validation instead of silently ignored.
+  - **TOML**, decoded strictly with `github.com/pelletier/go-toml/v2` (`DisallowUnknownFields`), then parsed into typed values through `core.NewConfig`.
+  - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_profile`, then the partial tables of the CPU mapping (see Policy). The canonical form lists the user's tables in a fixed order: `default` first, then the profiles in firmware order, each followed by its source tables; a table with no settings is dropped, since it has no effect. *Why:* the common case stays short, and a setting that could never take effect is caught at validation instead of silently ignored.
+  - **Format version 1 is kept.** Files from before inheritance keep their meaning: their full profile tables shadow every built-in, and their tier tables are now source tables, with `usb-c-refused` still inheriting from `battery`. A golden test, captured with the per-tier code, checks this.
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
   - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`.
@@ -255,18 +263,6 @@
   - ryzenadj's STAPM (`-a`) and slow (`-c`) settings didn't take effect on this chip; fast (`-b`) and Tctl (`-f`) did.
   - The `lenovo-wmi-other` PPT attributes (70/75/80) don't follow any of this. They're most likely custom mode's settings, not the live limits.
 - The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
-
-## Planned: config inheritance
-Replaces the fixed tiers in the config with lookup chains. Agreed, not implemented yet.
-- **Tables:** `[profiles.<profile>]` and `[profiles.default]`, each with optional sub-tables `[profiles.<profile>.<source>]` for the sources `battery`, `usb-c-refused`, `usb-c`, `slim-tip` and the alias `charger`.
-- **Source chains:** `usb-c-refused` → `battery` → (none); `usb-c` → `charger`; `slim-tip` → `charger`. `charger` matches `usb-c` and `slim-tip` only; a refused charger isn't one.
-- **Precedence: the closer source match wins; at the same source level, the specific profile beats `default`.** A cell (profile, source) resolves each key by the first table that sets it, in this order (example for balanced on `usb-c-refused`): `balanced.usb-c-refused`, `default.usb-c-refused`, `balanced.battery`, `default.battery`, `balanced`, `default`, then the built-in defaults. *Why:* a source table states a condition and a profile table a default, so a global rule such as `default.battery` with `boost = false` holds unless a profile says otherwise for that same source.
-- **Partial tables everywhere:** the built-in defaults end every chain, so no table must set all five keys.
-- **Validation runs on every resolved cell,** and an error names the cell and the tables its values came from (a `governor = "performance"` inherited with a child's `epp = "balance_power"`, say). Inherited values reaching a cell the firmware never runs are harmless.
-- **`pwrctl config show --resolved`** prints the resolved table for every (profile, source) and where each value came from. *Why:* key-level merging across two axes is otherwise hard to trace.
-- **`battery_aware = false`** resolves every cell as if the source were `slim-tip`, so source tables for `battery`, `usb-c-refused` and `usb-c` are ignored. *Why:* the same meaning as today's "always use the slim-tip entry", and ppd's, where the drivers stop tracking battery.
-- **An explicit table is an error only if no source it matches runs that profile:** `custom.charger` is valid because the slim tip runs custom; `custom.usb-c` and `performance.battery` are errors.
-- **Memory is unchanged:** a refused charger keeps sharing battery's remembered profile. *Why:* the firmware runs it exactly as battery, and separate memories would make plugging a useless charger switch profiles.
 
 ## Open questions
 - None at the moment.

@@ -29,9 +29,12 @@ The format version. Only
 is supported.
 .TP
 .BR battery_aware " (boolean, default true)"
-When false, CPU settings ignore the power source and always use the slim-tip
-values. The firmware's restriction of modes on battery and USB-C still
-applies.
+When false, CPU settings ignore the power source: every power source
+sub-table is skipped, and each profile resolves from
+.BI [profiles. profile ]\fR,\fP
+.B [profiles.default]
+and the built-in defaults alone. The firmware's restriction of modes on
+battery and USB-C still applies.
 .TP
 .BR remember_profile " (boolean, default true)"
 Remember the profile last chosen manually on each power source, and switch
@@ -39,16 +42,41 @@ back to it when that source returns. Battery and a USB-C charger the firmware
 refuses share one memory, since the firmware runs them alike. A source only
 remembers profiles it lets the firmware run; holds by programs are never
 remembered.
-.SH PROFILE TABLES
-One table per platform profile:
-.BR [profiles.low-power] ,
-.BR [profiles.balanced] ,
-.BR [profiles.performance] ,
-.BR [profiles.max-power] ,
-.BR [profiles.custom] .
-It gives the CPU settings applied while the firmware runs that profile. A
-missing table keeps its default. A table that is present must set all five
-keys:
+.SH TABLES
+The CPU settings applied while the firmware runs a profile come from tables
+under
+.BR profiles :
+.TP
+.BI [profiles. profile ]
+for one platform profile:
+.BR low-power ,
+.BR balanced ,
+.BR performance ,
+.B max-power
+or
+.BR custom .
+.TP
+.B [profiles.default]
+for every profile.
+.TP
+.BI [profiles. profile . source "], [profiles.default." source ]
+for one power source:
+.B battery
+(no charger supplies power),
+.B usb-c-refused
+(a USB-C charger the firmware refuses, so it runs on battery),
+.BR usb-c ,
+.B slim-tip
+(the full-power charger, with or without USB-C) or
+.B charger
+(either
+.B usb-c
+or
+.BR slim-tip ).
+.PP
+Every table is partial: it sets any of the keys below, and the others are
+inherited. A table with no keys has no effect.
+.SH SETTINGS
 .TP
 .B governor
 .B """powersave"""
@@ -82,39 +110,99 @@ or
 (cpuinfo_max_freq) or a cap in kHz, such as
 .BR 4500000 .
 A cap above the hardware maximum is the maximum.
-.SH POWER SOURCE SUB-TABLES
-A sub-table named after a power source,
-.BR battery ,
+.SH INHERITANCE
+Each setting of a profile on a power source comes from the first table that
+sets it. The closer source wins, and for the same source the profile's own
+table comes before
+.BR default .
+For balanced on a refused USB-C charger the order is:
+.PP
+.EX
+balanced.usb-c-refused, default.usb-c-refused,
+balanced.battery, default.battery,
+balanced, default
+.EE
+.PP
+.B usb-c-refused
+inherits from
+.BR battery ;
 .B usb-c
+and
+.B slim-tip
+inherit from
+.BR charger .
+A setting no table sets comes from the built-in defaults, which follow the
+same order. Anything in this file beats anything built in: a lone
+.B [profiles.default]
+applies to every profile on every source.
+.PP
+.B "pwrctl config show \-\-resolved"
+prints the settings of each profile on each power source, and where each one
+comes from.
+.SH VALIDATION
+Every combination the firmware runs must resolve to valid settings, and so
+must each profile without a power source (what
+.B battery_aware = false
+uses), whatever
+.B battery_aware
+is set to. The error names the combinations and the tables the clashing
+settings came from: for example
+.B epp = """power"""
+in
+.B [profiles.default]
+clashes with the built-in performance governor of performance, max-power and
+custom.
+.PP
+On battery and USB-C the firmware only runs low-power and balanced, so
+tables such as
+.B [profiles.performance.battery]
 or
-.BR slim-tip ,
-overrides some of a profile's keys on that source, for example
-.BR [profiles.balanced.battery] .
-A USB-C charger the firmware refuses counts as battery. On battery and USB-C
-the firmware only runs low-power and balanced, so the other profiles can't
-have
-.B battery
-or
-.B usb-c
-sub-tables.
+.B [profiles.custom.usb-c]
+are errors.
+.B [profiles.custom.charger]
+is valid, since the slim-tip charger runs custom.
+.B [profiles.default.\c
+.IB source ]
+tables are always valid.
+.SH DEFAULTS
+The built-in defaults match power-profiles-daemon's amd_pstate mapping:
+.PP
+.EX
+[profiles.default]   # shared by performance, max-power and custom
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.low-power]
+governor = "powersave"
+epp = "power"
+boost = false
+min_freq = "lowest"
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+
+[profiles.balanced.battery]
+epp = "balance_power"
+.EE
 .SH EXAMPLE
-The built-in default, with the CPU capped at 4.5 GHz in balanced:
+The defaults, with the CPU capped at 4.5 GHz in balanced, and no boost on
+battery in any profile:
 .PP
 .EX
 version = 1
 
 [profiles.balanced]
-governor = "powersave"
-epp = "balance_performance"
-boost = true
-min_freq = "lowest_nonlinear"
 max_freq = 4500000
 
-[profiles.balanced.battery]
-epp = "balance_power"
+[profiles.default.battery]
+boost = false
 .EE
 .PP
-The complete default, annotated, is in
+An annotated example is in
 .IR /usr/share/doc/pwrd/pwrd.toml.example .
 .SH FILES
 .TP

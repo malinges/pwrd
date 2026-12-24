@@ -60,8 +60,8 @@ func TestExampleIsDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := cells("", mustParse(t, text)), cells("", core.DefaultConfig()); got != want {
-		t.Errorf("example resolves differently from DefaultConfig:\n got:\n%s\nwant:\n%s", got, want)
+	if got := mustParse(t, text); !reflect.DeepEqual(got, core.DefaultConfig()) {
+		t.Errorf("example differs from DefaultConfig:\n%s", Format(got))
 	}
 }
 

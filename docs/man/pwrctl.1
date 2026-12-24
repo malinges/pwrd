@@ -14,6 +14,7 @@ pwrctl \- control the pwrd power control daemon
 .B pwrctl override clear
 .br
 .B pwrctl config show
+.RB [ \-\-resolved ]
 .br
 .B pwrctl config edit
 .SH DESCRIPTION
@@ -59,6 +60,13 @@ Remove the override.
 .TP
 .B config show
 Print the configuration.
+.TP
+.B config show \-\-resolved
+Print the CPU settings of each profile on each power source the firmware runs
+it on, each with a comment naming the table it comes from (see
+.BR pwrd.toml (5)).
+With battery_aware off, print one block per profile, since the source makes
+no difference.
 .TP
 .B config edit
 Open the configuration in
