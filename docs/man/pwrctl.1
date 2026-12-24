@@ -111,7 +111,9 @@ and the fix: power-profiles-daemon installed, its service masked and stopped,
 and
 .B powerprofilesctl
 present; pwrd.service enabled and running (or why it stopped);
-pwrd-notify.service enabled and running for the user; pwrd serving its own bus
+pwrd-notify.service enabled and running for the user; pwrd running the same
+build as pwrctl (after an upgrade, until pwrd is restarted, it doesn't, and the
+checks below are skipped); pwrd serving its own bus
 name and power-profiles-daemon's; charger detection reading the embedded
 controller (model and DSDT match,
 .B ec_sys

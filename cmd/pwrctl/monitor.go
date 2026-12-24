@@ -56,6 +56,9 @@ var aspects = []aspect{
 	{[]string{"ConfigRevision"}, func(p map[string]dbus.Variant) string {
 		return fmt.Sprintf("config revision: %v", p["ConfigRevision"].Value())
 	}},
+	{[]string{"Version"}, func(p map[string]dbus.Variant) string {
+		return fmt.Sprintf("pwrd version: %v", p["Version"].Value())
+	}},
 	{[]string{"LastError"}, func(p map[string]dbus.Variant) string {
 		if e := p["LastError"].Value().(string); e != "" {
 			return "error: " + e

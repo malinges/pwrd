@@ -89,6 +89,8 @@
     <property type="aa{sv}" name="Holds" access="read"/>
     <!-- Hex SHA-256 of the config file as saved. -->
     <property type="s" name="ConfigRevision" access="read"/>
+    <!-- pwrd's build, as Go stamps it from version control; pwrctl doctor compares it with its own. -->
+    <property type="s" name="Version" access="read"/>
     <!-- The last failure to apply settings, empty once an apply succeeds. -->
     <property type="s" name="LastError" access="read"/>
   </interface>

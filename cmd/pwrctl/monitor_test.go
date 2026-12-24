@@ -52,6 +52,7 @@ func TestDescribe(t *testing.T) {
 		"cpu: governor=powersave epp=balance_performance boost=true min_freq=lowest_nonlinear max_freq=max",
 		"override: none",
 		"config revision: " + start["ConfigRevision"].Value().(string),
+		"pwrd version: " + api.Version,
 		"error: none",
 	}
 	if got := describe(nil, start); !slices.Equal(got, want) {
@@ -76,6 +77,7 @@ func TestDescribe(t *testing.T) {
 		{"one released", with(start, map[string]any{"Holds": []map[string]dbus.Variant{game, game}}),
 			with(start, map[string]any{"Holds": []map[string]dbus.Variant{game}}),
 			[]string{"hold released: performance by game (game)"}},
+		{"upgraded", start, with(start, map[string]any{"Version": "v2"}), []string{"pwrd version: v2"}},
 		{"error cleared", with(start, map[string]any{"LastError": "EIO"}), start, []string{"error: none"}},
 		{"unknown property", start, with(start, map[string]any{"FutureThing": "x"}), []string{"FutureThing: x"}},
 		{"older pwrd", nil, withoutKey(start, "CpuNotManaged"), slices.DeleteFunc(slices.Clone(want), func(l string) bool {

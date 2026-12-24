@@ -56,6 +56,8 @@ type facts struct {
 	// owners maps pwrd's and ppd's bus names to their owners, "" for none.
 	owners    map[string]string
 	ownersErr error
+	// version is pwrctl's build, api.Version.
+	version string
 	// props are pwrd's properties, nil when they can't be read.
 	props    map[string]dbus.Variant
 	propsErr error
@@ -123,9 +125,17 @@ func diagnose(f facts) []finding {
 		add(levelOK, "%s (user) is enabled and running", notifyUnit)
 	}
 
-	if f.props == nil {
+	running, _ := f.props["Version"].Value().(string)
+	switch {
+	case f.props == nil:
 		add(levelSkip, "bus names, charger detection and CPU control not checked: %v", f.propsErr)
-	} else {
+	case running != f.version:
+		if running == "" {
+			running = "an older build"
+		}
+		add(levelWarn, "pwrd runs %s and pwrctl is %s; after an upgrade: sudo systemctl restart %s", running, f.version, pwrdUnit)
+		add(levelSkip, "bus names, charger detection and CPU control not checked until pwrd and pwrctl are the same build")
+	default:
 		out = append(out, diagnosePwrd(f)...)
 	}
 
@@ -180,9 +190,7 @@ func diagnosePwrd(f facts) []finding {
 	default:
 		add(levelWarn, "charger detection uses sysfs (%s): this isn't the Legion Pro 5 16ADR10, the one model pwrd reads the embedded controller of and knows the firmware rules of", s("PowerSourceDetectionReason"))
 	}
-	if _, ok := f.props["CpuNotManaged"]; !ok {
-		add(levelSkip, "CPU control not checked: the running pwrd predates the check; restart it after an upgrade: sudo systemctl restart %s", pwrdUnit)
-	} else if why := s("CpuNotManaged"); why != "" {
+	if why := s("CpuNotManaged"); why != "" {
 		add(levelFail, "CPU settings aren't applied: %s; pwrd needs amd-pstate in active mode (amd_pstate=active on the kernel command line)", why)
 	} else {
 		add(levelOK, "pwrd applies the CPU settings")
@@ -201,6 +209,7 @@ func (c client) gather(user *dbus.Conn, userErr error, configPath string) facts 
 	f := facts{
 		ppd:        unit(ctx, c.conn, ppdUnit),
 		pwrd:       unit(ctx, c.conn, pwrdUnit),
+		version:    api.Version,
 		configPath: configPath,
 	}
 	if user != nil {

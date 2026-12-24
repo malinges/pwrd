@@ -37,7 +37,9 @@ func healthy(t *testing.T) facts {
 		notify:           unitState{load: "loaded", active: "active", fileState: "enabled", result: "success"},
 		powerprofilesctl: true,
 		owners:           map[string]string{api.Name: ":1.5", dbusapi.UPower: ":1.5", dbusapi.Hadess: ":1.5"},
+		version:          "v0.0.0-20261224000000-abcdef123456",
 		props: map[string]dbus.Variant{
+			"Version":                    dbus.MakeVariant("v0.0.0-20261224000000-abcdef123456"),
 			"PowerSourceDetection":       dbus.MakeVariant("ec"),
 			"PowerSourceDetectionReason": dbus.MakeVariant("ok"),
 			"CpuNotManaged":              dbus.MakeVariant(""),
@@ -116,8 +118,11 @@ func TestDiagnose(t *testing.T) {
 		}, []string{"warn: charger detection uses sysfs (dmi-mismatch): this isn't the Legion Pro 5 16ADR10"}},
 		{"amd-pstate passive", func(f *facts) { f.props["CpuNotManaged"] = dbus.MakeVariant(`amd-pstate status is "passive"`) },
 			[]string{`FAIL: CPU settings aren't applied: amd-pstate status is "passive"; pwrd needs amd-pstate in active mode`}},
-		{"older pwrd", func(f *facts) { delete(f.props, "CpuNotManaged") },
-			[]string{"skip: CPU control not checked: the running pwrd predates the check"}},
+		{"pwrd not restarted after an upgrade", func(f *facts) { f.version = "v0.0.0-20261225000000-123456abcdef" },
+			[]string{"warn: pwrd runs v0.0.0-20261224000000-abcdef123456 and pwrctl is v0.0.0-20261225000000-123456abcdef",
+				"skip: bus names, charger detection and CPU control not checked until"}},
+		{"pwrd older than the Version property", func(f *facts) { delete(f.props, "Version"); delete(f.props, "CpuNotManaged") },
+			[]string{"warn: pwrd runs an older build and pwrctl is", "skip: bus names"}},
 		{"retrying", func(f *facts) { f.props["LastError"] = dbus.MakeVariant("write: EIO") },
 			[]string{"warn: pwrd's last apply failed and is being retried: write: EIO"}},
 	} {

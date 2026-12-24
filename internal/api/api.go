@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -36,6 +37,16 @@ const (
 
 	actionPrefix = "io.github.malinges.Pwrd."
 )
+
+// Version is this build's version as Go stamps it from version control: a
+// pseudo-version, with "+dirty" for a modified tree. pwrd serves it as the
+// Version property, and pwrctl doctor compares it with its own.
+var Version = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return bi.Main.Version
+	}
+	return ""
+}()
 
 // Engine is what the API needs from the engine.
 type Engine interface {
@@ -92,6 +103,7 @@ func properties() bus.Interface[engine.Status] {
 		return bus.Property[engine.Status]{Get: f}
 	}
 	return bus.Interface[engine.Status]{
+		"Version":                    get(func(engine.Status) any { return Version }),
 		"PlatformProfile":            get(func(st engine.Status) any { return st.Desired.Running.String() }),
 		"SelectedProfile":            get(func(st engine.Status) any { return st.Selected.String() }),
 		"SelectionCause":             get(causeValue),
