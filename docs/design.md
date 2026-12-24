@@ -1,4 +1,4 @@
-# pwrd: power control daemon, design (v30)
+# pwrd: power control daemon, design (v31)
 
 ## Principles
 - Idiomatic at every layer.
@@ -135,7 +135,7 @@
 - **Our own interface** `io.github.malinges.Pwrd1` at `/io/github/malinges/Pwrd`, on bus name `io.github.malinges.Pwrd`. This is the native API for pwrd's whole model, in its own vocabulary: the real platform profiles and power sources.
   - Properties: `PlatformProfile` (the running profile), `SelectedProfile` (the manual selection), `SelectionCause`, `AvailableProfiles`, `PowerSource`, `ChargerRefused`, `PowerSourceDetection`, `PowerSourceDetectionReason`, `AdapterWatts`, `GpuPowerLevel` (read-only, from `DGDF`), `Cpu`, `CpuNotManaged`, `Override`, `OverrideActive`, `Holds` (read-only; holds are taken through the ppd mirror), `ConfigRevision`, `Version`, `LastError`.
   - The contract is `internal/dbusapi/io.github.malinges.Pwrd1.xml`, which documents every value.
-  - **`SelectionCause`** says what made the selection: `startup` (the firmware's mode, kept), `remembered` (restored for the power source), `external` (the profile file changed outside pwrd) or `call`, with the D-Bus interface and the caller as `name[pid]`. The core records it with the selection; the API adapters name the caller while handling the call, from the bus's PID for the sender and `/proc/<pid>/comm`, falling back to what is known. *Why state, not an event:* it is a fact about the selection that status shows and a watcher turns into a log line, the same level-triggered pattern as `ChargerRefused`. *Why named at call time:* the caller still exists then; a later lookup would race its exit. *Why `external` covers Fn+Q and other writers:* both change the file the same way, and nothing else pwrd sees tells them apart.
+  - **`SelectionCause`** says what made the selection: `startup` (the firmware's mode, kept), `remembered` (restored for the power source), `external` (the profile file changed outside pwrd) or `call`, with the D-Bus interface and the caller as `name[pid]`. The core records it with the selection; the API adapters name the caller while handling the call, from the bus's PID for the sender and `/proc/<pid>/comm`, falling back to what is known. *Why state, not an event:* it is a fact about the selection that status shows and a watcher turns into a log line, the same level-triggered pattern as `ChargerRefused`. *Why named at call time:* the caller still exists then; a later lookup would race its exit. *Why `external` covers Fn+Q and other writers:* both change the file the same way, and nothing else pwrd sees tells them apart (see Fn+Q in the firmware model).
   - Methods:
     - `SetProfile`, which accepts all five platform profiles;
     - `SetOverride(a{sv})` and `ClearOverride`;
@@ -250,7 +250,8 @@
 - **Writes are always accepted,** even for a mode the current source doesn't allow (rc 0, and the value reads back). *Consequence:* pwrd can't learn about restrictions from write errors. It has to derive the running mode itself.
 - **Fn+Q:**
   - on a restricted source it toggles between balanced and low-power, and updates the selection;
-  - on the slim-tip charger it cycles through all modes (performance → custom → balanced was observed).
+  - on the slim-tip charger it cycles low-power → balanced → performance → whichever of custom and max-power was selected last, then back to low-power.
+  - **It leaves no trace of its own** (measured 2026-12-24 with udevadm, inotify, the kernel log and evtest on the Ideapad extra buttons device): the platform-profile uevent and the inotify event are the same for Fn+Q, for a write to sysfs and for the notification the firmware sends on a charger change. The extra-buttons device stays silent; an NVRM line in the kernel log came on two presses of three, so it isn't a marker. The main keyboards would see the key, but reading them would mean opening `/dev/input` in pwrd, a keylogger's access, for a label. *Consequence:* `external` stays one cause.
 - **No memory per source:** whatever is selected on battery is still selected after replug. In block 1, low-power stayed low-power.
 - **Timings:**
   - `ADP0/online` changes about 300 ms before its uevent;
