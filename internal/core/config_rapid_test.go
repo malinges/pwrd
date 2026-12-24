@@ -18,7 +18,7 @@ func sourceDistance(scope SourceScope, s Source) (int, bool) {
 		return 2, true
 	case s == 0:
 		return 0, false
-	case scope.String() == s.String():
+	case scope == OnBattery && s == Battery, scope == OnUSBC && s == USBC, scope == OnSlimTip && s == SlimTip:
 		return 0, true
 	case scope == OnCharger && (s == USBC || s == SlimTip):
 		return 1, true

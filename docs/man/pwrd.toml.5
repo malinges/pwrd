@@ -63,18 +63,18 @@ or
 for every profile. It must set all five settings, so that every profile on
 every power source has them all.
 .TP
-.BI [profiles. profile . source "], [profiles.default." source ]
-for one power source:
-.B battery
-(no charger supplies power, including a USB-C charger the firmware refuses),
-.BR usb-c ,
-.B slim-tip
-(the full-power charger, with or without USB-C) or
-.B charger
-(either
-.B usb-c
-or
-.BR slim-tip ).
+.BI [profiles. profile .battery] ", " [profiles.default.battery]
+on battery: no charger supplies power, including a USB-C charger the firmware
+refuses.
+.TP
+.BI [profiles. profile .charger] ", " [profiles.default.charger]
+on either charger.
+.TP
+.BI [profiles. profile .charger.usb-c] ", " [profiles.default.charger.usb-c]
+on a USB-C charger alone.
+.TP
+.BI [profiles. profile .charger.slim-tip] ", " [profiles.default.charger.slim-tip]
+on the full-power slim-tip charger, with or without USB-C.
 .PP
 Every other table is partial: it sets any of the keys below, and the others
 are inherited. A table with no keys has no effect.
@@ -117,26 +117,23 @@ Each setting of a profile on a power source comes from the first table that
 sets it. The closer source wins, and for the same source the profile's own
 table comes before
 .BR default .
-For balanced on USB-C the order is:
+A source's tables nest like its path, from the most specific up. For
+balanced on USB-C the order is:
 .PP
 .EX
-balanced.usb-c, default.usb-c,
+balanced.charger.usb-c, default.charger.usb-c,
 balanced.charger, default.charger,
 balanced, default
 .EE
 .PP
-.B usb-c
-and
-.B slim-tip
-inherit from
-.BR charger .
 Every order ends with
 .BR default ,
 which sets everything.
 .PP
 .B "pwrctl config resolve"
 prints the settings of each profile on each power source, and where each one
-comes from.
+comes from. Each block is named after the most specific table for it: the
+one to edit to change it alone.
 .SH VALIDATION
 Every combination the firmware runs must resolve to valid settings, and so
 must each profile without a power source (what
@@ -156,7 +153,7 @@ On battery and USB-C the firmware only runs low-power and balanced, so
 tables such as
 .B [profiles.performance.battery]
 or
-.B [profiles.custom.usb-c]
+.B [profiles.custom.charger.usb-c]
 are errors.
 .B [profiles.custom.charger]
 is valid, since the slim-tip charger runs custom.

@@ -40,7 +40,9 @@ func ParseProfileScope(name string) (ProfileScope, error) {
 var ProfileScopes = [...]ProfileScope{DefaultProfile, ForProfile(LowPower), ForProfile(Balanced), ForProfile(Performance), ForProfile(MaxPower), ForProfile(Custom)}
 
 // SourceScope is the power-source condition of a config table. The zero
-// value, DefaultSource, has none: it is the table named after the profile alone.
+// value, DefaultSource, has none: it is the table named after the profile
+// alone. The scopes form a tree, spelled as nested tables: battery, and
+// charger with its children charger.usb-c and charger.slim-tip.
 type SourceScope uint8
 
 const (
@@ -59,8 +61,8 @@ var SourceScopes = [...]SourceScope{OnBattery, OnCharger, OnUSBC, OnSlimTip}
 var sourceScopeNames = [...]string{
 	OnBattery: "battery",
 	OnCharger: "charger",
-	OnUSBC:    "usb-c",
-	OnSlimTip: "slim-tip",
+	OnUSBC:    "charger.usb-c",
+	OnSlimTip: "charger.slim-tip",
 }
 
 func (s SourceScope) String() string {
@@ -158,3 +160,7 @@ func chain(p Profile, s Source) []TableKey {
 	}
 	return out
 }
+
+// CellTable is the most specific table for p on s: the one to edit to change
+// that cell alone.
+func CellTable(p Profile, s Source) TableKey { return chain(p, s)[0] }

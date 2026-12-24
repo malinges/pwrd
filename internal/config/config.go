@@ -25,14 +25,19 @@ type file struct {
 	Profiles        map[string]tableDTO `toml:"profiles"`
 }
 
-// tableDTO is a profile's main table and its source tables. A
-// "default" source table is an unknown key: it would be a second spelling
-// of the main table.
+// tableDTO is a profile's main table and its source tables, nested as the
+// source scopes are. A "default" source table is an unknown key: it would
+// be a second spelling of the main table.
 type tableDTO struct {
 	patchDTO
 
-	Battery *patchDTO `toml:"battery"`
-	Charger *patchDTO `toml:"charger"`
+	Battery *patchDTO   `toml:"battery"`
+	Charger *chargerDTO `toml:"charger"`
+}
+
+type chargerDTO struct {
+	patchDTO
+
 	USBC    *patchDTO `toml:"usb-c"`
 	SlimTip *patchDTO `toml:"slim-tip"`
 }
@@ -81,16 +86,7 @@ func Parse(text []byte) (core.Config, error) {
 			errs = append(errs, fmt.Errorf("profiles.%s: %w", name, err))
 			continue
 		}
-		for _, t := range []struct {
-			source core.SourceScope
-			dto    *patchDTO
-		}{
-			{core.DefaultSource, &dto.patchDTO},
-			{core.OnBattery, dto.Battery},
-			{core.OnCharger, dto.Charger},
-			{core.OnUSBC, dto.USBC},
-			{core.OnSlimTip, dto.SlimTip},
-		} {
+		for _, t := range dto.tables() {
 			// A table with no settings has no effect, and a source table
 			// implicitly creates its empty parent: both are dropped.
 			if t.dto == nil || t.dto.isEmpty() {
@@ -109,6 +105,20 @@ func Parse(text []byte) (core.Config, error) {
 		return core.Config{}, errors.Join(errs...)
 	}
 	return core.NewConfig(*f.BatteryAware, *f.RememberProfile, tables)
+}
+
+type sourceTable struct {
+	source core.SourceScope
+	dto    *patchDTO
+}
+
+// tables flattens a profile's nested tables; absent ones are nil.
+func (d *tableDTO) tables() []sourceTable {
+	out := []sourceTable{{core.DefaultSource, &d.patchDTO}, {core.OnBattery, d.Battery}}
+	if c := d.Charger; c != nil {
+		out = append(out, sourceTable{core.OnCharger, &c.patchDTO}, sourceTable{core.OnUSBC, c.USBC}, sourceTable{core.OnSlimTip, c.SlimTip})
+	}
+	return out
 }
 
 func (d patchDTO) isEmpty() bool {
@@ -214,10 +224,11 @@ func settingLines(p core.CPUPatch) []string {
 }
 
 // FormatResolved renders the settings pwrd applies for each profile on each
-// power source that runs it, with the table each setting comes from. It
-// reads like pwrd.toml but is not one: [balanced.battery] is a cell,
-// not a table. With battery_aware off the source makes no difference, so
-// there is one block per profile.
+// power source that runs it, with the table each setting comes from. Each
+// block is named after the most specific table for its cell, the one to
+// edit to change that cell alone, but lists the cell's resolved settings.
+// With battery_aware off the source makes no difference, so there is one
+// block per profile.
 func FormatResolved(c core.Config) []byte {
 	var b strings.Builder
 	b.WriteString("# The CPU settings pwrd applies, resolved from the config.\n")
@@ -231,7 +242,7 @@ func FormatResolved(c core.Config) []byte {
 			}
 			r := c.Resolved(p, s)
 			if c.BatteryAware {
-				fmt.Fprintf(&b, "\n[%s.%s]\n", p, s)
+				fmt.Fprintf(&b, "\n[%s]\n", core.CellTable(p, s))
 			} else {
 				fmt.Fprintf(&b, "\n[%s]\n", p)
 			}

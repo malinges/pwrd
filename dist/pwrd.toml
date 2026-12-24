@@ -16,11 +16,13 @@ battery_aware = true
 remember_profile = true
 
 # The CPU settings applied while the firmware runs a profile come from tables:
-#   [profiles.default]             every profile; must set all five settings
-#   [profiles.<profile>]           low-power, balanced, performance, max-power
-#                                  or custom
-#   [profiles.<profile>.<source>]  on one power source: battery, usb-c,
-#   [profiles.default.<source>]    slim-tip, or charger (usb-c or slim-tip)
+#   [profiles.default]   every profile; must set all five settings
+#   [profiles.<profile>] low-power, balanced, performance, max-power or custom
+# each with source sub-tables:
+#   .battery             on battery (a refused USB-C charger is battery)
+#   .charger             on either charger
+#   .charger.usb-c       on USB-C alone
+#   .charger.slim-tip    on the slim-tip charger, with or without USB-C
 #
 # The settings:
 #   governor  "powersave" or "performance"
@@ -31,10 +33,9 @@ remember_profile = true
 #   max_freq  "max" (cpuinfo_max_freq) or a cap in kHz, such as 4500000
 #
 # A setting comes from the first table that sets it: the closer source first
-# (usb-c or slim-tip, then charger; then none),
-# and for the same source the profile's table before default. Battery and
-# USB-C only run low-power and balanced, so a table such as
-# [profiles.performance.battery] is an error.
+# (charger.usb-c, then charger, then no source), and for the same source the
+# profile's table before default. Battery and USB-C only run low-power and
+# balanced, so a table such as [profiles.performance.battery] is an error.
 
 # Shared by performance, max-power and custom.
 [profiles.default]

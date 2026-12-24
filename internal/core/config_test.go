@@ -42,12 +42,28 @@ func TestChain(t *testing.T) {
 	}
 }
 
+func TestCellTable(t *testing.T) {
+	for _, tt := range []struct {
+		p    Profile
+		s    Source
+		want string
+	}{
+		{Balanced, Battery, "balanced.battery"},
+		{LowPower, USBC, "low-power.charger.usb-c"},
+		{Custom, SlimTip, "custom.charger.slim-tip"},
+	} {
+		if got := CellTable(tt.p, tt.s).String(); got != tt.want {
+			t.Errorf("CellTable(%s, %s) = %s, want %s", tt.p, tt.s, got, tt.want)
+		}
+	}
+}
+
 func TestTableKeyText(t *testing.T) {
 	for k, want := range map[TableKey]string{
 		key(DefaultProfile, DefaultSource):       "default",
 		key(DefaultProfile, OnCharger):           "default.charger",
 		key(ForProfile(Balanced), DefaultSource): "balanced",
-		key(ForProfile(Balanced), OnUSBC):        "balanced.usb-c",
+		key(ForProfile(Balanced), OnUSBC):        "balanced.charger.usb-c",
 	} {
 		if got := k.String(); got != want {
 			t.Errorf("%#v.String() = %q, want %q", k, got, want)
@@ -210,7 +226,7 @@ func TestNewConfigRejects(t *testing.T) {
 		},
 		"unreachable usb-c": {
 			map[TableKey]CPUPatch{key(ForProfile(Custom), OnUSBC): {}}, false,
-			[]string{"custom.usb-c: the firmware never runs custom on usb-c"},
+			[]string{"custom.charger.usb-c: the firmware never runs custom on usb-c"},
 		},
 		"unreachable battery": {
 			map[TableKey]CPUPatch{key(ForProfile(Performance), OnBattery): {Boost: new(false)}}, false,
@@ -218,7 +234,7 @@ func TestNewConfigRejects(t *testing.T) {
 		},
 		"unreachable usb-c, empty": {
 			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBC): {}}, false,
-			[]string{"max-power.usb-c"},
+			[]string{"max-power.charger.usb-c"},
 		},
 		"invalid key": {
 			map[TableKey]CPUPatch{{Profile: 9}: {}}, false,

@@ -72,10 +72,12 @@ func TestFormatCanonical(t *testing.T) {
 	src := `version = 1
 battery_aware = false
 remember_profile = false
-[profiles.balanced.usb-c]
+[profiles.balanced.charger.usb-c]
 epp = "balance_power"
 max_freq = "max"
-[profiles.custom.slim-tip]
+[profiles.custom.charger.slim-tip]
+boost = false
+[profiles.balanced.charger]
 boost = false
 [profiles.default.charger]
 min_freq = "lowest"
@@ -108,11 +110,14 @@ min_freq = "lowest"
 [profiles.balanced]
 max_freq = 4500000
 
-[profiles.balanced.usb-c]
+[profiles.balanced.charger]
+boost = false
+
+[profiles.balanced.charger.usb-c]
 epp = "balance_power"
 max_freq = "max"
 
-[profiles.custom.slim-tip]
+[profiles.custom.charger.slim-tip]
 boost = false
 `
 	c := mustParse(t, []byte(src))
@@ -150,26 +155,29 @@ max_freq = 4000000
 func TestParseErrors(t *testing.T) {
 	flags := "version = 1\nbattery_aware = true\nremember_profile = true\n"
 	tests := map[string]struct{ text, want string }{
-		"no version":           {"battery_aware = true\n", "version: missing"},
-		"future version":       {"version = 2\n", "only version 1"},
-		"no battery_aware":     {"version = 1\nremember_profile = true\n", "battery_aware: missing"},
-		"no remember_profile":  {"version = 1\nbattery_aware = true\n", "remember_profile: missing"},
-		"no default":           {flags, "default: governor, epp, boost, min_freq, max_freq missing"},
-		"incomplete default":   {flags + "[profiles.default]\nboost = true\n", "default: governor, epp, min_freq, max_freq missing"},
-		"unknown key":          {head + "batery_aware = true\n", "batery_aware"},
-		"unknown profile":      {head + "[profiles.quiet]\nboost = true\n", "profiles.quiet: unknown platform profile"},
-		"bad epp":              {head + "[profiles.low-power]\nepp = \"fast\"\n", "profiles.low-power: unknown epp"},
-		"bad source epp":       {head + "[profiles.default.charger]\nepp = \"fast\"\n", "profiles.default.charger: unknown epp"},
-		"bad max":              {head + "[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
-		"negative max":         {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
-		"float max":            {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
-		"unreachable":          {head + "[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
-		"refused source table": {head + "[profiles.balanced.usb-c-refused]\nboost = false\n", "usb-c-refused"},
-		"governor epp":         {head + "[profiles.low-power]\ngovernor = \"performance\"\n", "low-power with battery_aware off, low-power on battery"},
-		"inherited clash":      {head + "[profiles.custom]\ngovernor = \"performance\"\n", "custom with battery_aware off, custom on slim-tip: the performance governor requires epp \"performance\" (governor from custom, epp from default)"},
-		"default source table": {head + "[profiles.balanced.default]\nboost = false\n", "profiles.balanced.default"},
-		"unknown source":       {head + "[profiles.balanced.ac]\nboost = false\n", "ac"},
-		"wrong type":           {"version = 1\nbattery_aware = \"yes\"\n", ""},
+		"no version":                {"battery_aware = true\n", "version: missing"},
+		"future version":            {"version = 2\n", "only version 1"},
+		"no battery_aware":          {"version = 1\nremember_profile = true\n", "battery_aware: missing"},
+		"no remember_profile":       {"version = 1\nbattery_aware = true\n", "remember_profile: missing"},
+		"no default":                {flags, "default: governor, epp, boost, min_freq, max_freq missing"},
+		"incomplete default":        {flags + "[profiles.default]\nboost = true\n", "default: governor, epp, min_freq, max_freq missing"},
+		"unknown key":               {head + "batery_aware = true\n", "batery_aware"},
+		"unknown profile":           {head + "[profiles.quiet]\nboost = true\n", "profiles.quiet: unknown platform profile"},
+		"bad epp":                   {head + "[profiles.low-power]\nepp = \"fast\"\n", "profiles.low-power: unknown epp"},
+		"bad source epp":            {head + "[profiles.default.charger]\nepp = \"fast\"\n", "profiles.default.charger: unknown epp"},
+		"bad max":                   {head + "[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
+		"negative max":              {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
+		"float max":                 {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
+		"unreachable":               {head + "[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
+		"refused source table":      {head + "[profiles.balanced.usb-c-refused]\nboost = false\n", "usb-c-refused"},
+		"flat usb-c table":          {head + "[profiles.balanced.usb-c]\nboost = false\n", "profiles.balanced.usb-c"},
+		"unreachable charger.usb-c": {head + "[profiles.custom.charger.usb-c]\nboost = false\n", "custom.charger.usb-c: the firmware never runs custom on usb-c"},
+		"charger slim-tip at top":   {head + "[profiles.balanced.slim-tip]\nboost = false\n", "profiles.balanced.slim-tip"},
+		"governor epp":              {head + "[profiles.low-power]\ngovernor = \"performance\"\n", "low-power with battery_aware off, low-power on battery"},
+		"inherited clash":           {head + "[profiles.custom]\ngovernor = \"performance\"\n", "custom with battery_aware off, custom on slim-tip: the performance governor requires epp \"performance\" (governor from custom, epp from default)"},
+		"default source table":      {head + "[profiles.balanced.default]\nboost = false\n", "profiles.balanced.default"},
+		"unknown source":            {head + "[profiles.balanced.ac]\nboost = false\n", "ac"},
+		"wrong type":                {"version = 1\nbattery_aware = \"yes\"\n", ""},
 	}
 	for name, tt := range tests {
 		_, err := Parse([]byte(tt.text))
@@ -194,8 +202,8 @@ boost = true                   # from default
 min_freq = "lowest_nonlinear"  # from default
 max_freq = "max"               # from default
 `,
-		"[custom.slim-tip]\ngovernor = \"performance\"       # from custom\n",
-		"[low-power.usb-c]\ngovernor = \"powersave\"         # from default\nepp = \"balance_performance\"    # from default\nboost = true                   # from default\nmin_freq = \"lowest_nonlinear\"  # from default\nmax_freq = 4000000             # from default.charger\n",
+		"[custom.charger.slim-tip]\ngovernor = \"performance\"       # from custom\n",
+		"[low-power.charger.usb-c]\ngovernor = \"powersave\"         # from default\nepp = \"balance_performance\"    # from default\nboost = true                   # from default\nmin_freq = \"lowest_nonlinear\"  # from default\nmax_freq = 4000000             # from default.charger\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("FormatResolved lacks:\n%s\ngot:\n%s", want, got)

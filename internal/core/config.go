@@ -52,7 +52,7 @@ func NewConfig(batteryAware, rememberProfile bool, tables map[TableKey]CPUPatch)
 		case !k.valid():
 			errs = append(errs, fmt.Errorf("invalid table %d.%d", uint8(k.Profile), uint8(k.Source)))
 		case !k.reachable():
-			errs = append(errs, fmt.Errorf("%s: the firmware never runs %s on %s", k, k.Profile, k.Source))
+			errs = append(errs, fmt.Errorf("%s: the firmware never runs %s on %s", k, k.Profile, sourceNamesOf(k.Source.matches())))
 		default:
 			c.tables[k] = patch.clone()
 		}
@@ -91,6 +91,14 @@ func NewConfig(batteryAware, rememberProfile bool, tables map[TableKey]CPUPatch)
 		return Config{}, errors.Join(errs...)
 	}
 	return c, nil
+}
+
+func sourceNamesOf(sources []Source) string {
+	names := make([]string, len(sources))
+	for i, s := range sources {
+		names[i] = s.String()
+	}
+	return strings.Join(names, " or ")
 }
 
 func cellName(p Profile, s Source) string {
