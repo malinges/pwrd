@@ -272,7 +272,7 @@
   - 94 W USB-C, balanced: STAPM 35 W, fast 45 W, slow 40 W, current limit 55 A, Tctl 100 °C. The firmware tiers the CPU limits by adapter wattage, the same way it tiers the dGPU level (`DGDF`).
   - **The firmware re-applies all limits on a charger change.** A ryzenadj fast limit of 78 W and Tctl of 95 °C were replaced by the firmware's values after switching chargers.
   - ryzenadj's STAPM (`-a`) and slow (`-c`) settings didn't take effect on this chip; fast (`-b`) and Tctl (`-f`) did.
-  - The `lenovo-wmi-other` PPT attributes (70/75/80) don't follow any of this. They're most likely custom mode's settings, not the live limits.
+  - The `lenovo-wmi-other` PPT attributes don't follow any of this: they're custom mode's settings, not the live limits. Max-power ignores them (measured 2026-12-24, slim tip, all-core load): with `ppt_pl1_spl` 70, `ppt_pl2_sppt` 75, `ppt_pl3_fppt` 80 and `cpu_temp` 85, the package peaked at 149 W, then the firmware held Tctl at 100 °C at about 118–128 W, all cores at 4.8–4.9 GHz. In max-power, only the CPU's own controls (`max_freq`, boost) cap it.
 - The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
 
 ## Open questions
@@ -282,5 +282,5 @@
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
 - Report the live CPU limits (STAPM, fast, slow, Tctl) from the SMU PM table, as an optional adapter when `ryzen_smu` (out-of-tree) is loaded.
 - Re-apply user CPU limits (ryzenadj-style) after charger and mode changes, because the firmware overwrites them. This would need SMU write access, which goes beyond pwrd's current zero-capability sandbox and needs its own design.
-- Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: outside custom and max-power, the firmware may override them, the way it re-applies its own limits on every charger change.
+- Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every charger change.
 - USB-C wattage tiers in the policy, CPU presets, granular pwrctl commands.
