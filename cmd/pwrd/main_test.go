@@ -79,11 +79,29 @@ func TestDaemon(t *testing.T) {
 	opts := options{root: root, config: filepath.Join(dir, "pwrd.toml"), state: filepath.Join(dir, "state.toml")}
 	shipped := installShipped(t, opts.config)
 
+	// A client that reacts to pwrd's name appearing must find its objects.
+	client := bustest.Connect(t, addr)
+	if err := client.AddMatchSignal(dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, api.Name)); err != nil {
+		t.Fatal(err)
+	}
+	appeared := make(chan *dbus.Signal, 4)
+	client.Signal(appeared)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), opts) }()
 
-	client := bustest.Connect(t, addr)
+	select {
+	case <-appeared:
+		if _, err := client.Object(api.Name, api.Path).GetProperty(api.Iface + ".PowerSource"); err != nil {
+			t.Errorf("property read as the name appears: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		cancel()
+		t.Fatalf("%s not taken: %v", api.Name, <-done)
+	}
+	client.RemoveSignal(appeared)
+
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var has bool

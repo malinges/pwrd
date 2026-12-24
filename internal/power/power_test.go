@@ -60,7 +60,7 @@ func TestECFixtures(t *testing.T) {
 		{"battery", core.Battery, false, 0, 0},
 		{"usbc-100w", core.USBC, false, 100, 2},
 		{"usbc-94w", core.USBC, false, 94, 3},
-		{"usbc-60w-refused", core.Battery, true, 0, 0},
+		{"usbc-60w-refused", core.Battery, false, 0, 0}, // no port online in this root
 		{"slim-tip", core.SlimTip, false, 245, 0},
 		{"usbc-and-slim-tip", core.SlimTip, false, 245, 0},
 	} {
@@ -76,28 +76,32 @@ func TestECFixtures(t *testing.T) {
 	}
 }
 
-// The EC marks a refused charger a moment after the port's uevent, with no
-// event of its own; a USB-C port online on battery already means refused.
-// On a charger, an online port means nothing: the slim tip has priority
-// over a working USB-C charger, which is no refusal.
+// A refused charger is a USB-C port online on battery. The EC's APTS isn't
+// used: it lags the port's uevent and stays 3 after unplugging, which the
+// usbc-60w-refused image shows with every port offline. On a charger, an
+// online port means nothing: the slim tip has priority over a working USB-C
+// charger, which is no refusal.
 func TestECRefusedByPort(t *testing.T) {
 	for _, tt := range []struct {
 		image   string
+		port    string
 		src     core.Source
 		refused bool
 	}{
-		{"battery", core.Battery, true},
-		{"usbc-60w-refused", core.Battery, true},
-		{"usbc-100w", core.USBC, false},
-		{"usbc-and-slim-tip", core.SlimTip, false},
+		{"battery", "1", core.Battery, true},
+		{"battery", "0", core.Battery, false},
+		{"usbc-60w-refused", "1", core.Battery, true},
+		{"usbc-60w-refused", "0", core.Battery, false},
+		{"usbc-100w", "1", core.USBC, false},
+		{"usbc-and-slim-tip", "1", core.SlimTip, false},
 	} {
-		s, _ := newRoot(t, tt.image, "0", "0", "1", "0")
+		s, _ := newRoot(t, tt.image, "0", "0", tt.port, "0")
 		r, err := s.Read()
 		if err != nil {
 			t.Fatalf("%s: %v", tt.image, err)
 		}
 		if r.Source != tt.src || r.ChargerRefused != tt.refused || r.Detection != engine.DetectEC {
-			t.Errorf("%s with a USB-C port online: %+v", tt.image, r)
+			t.Errorf("%s, port online %s: %+v", tt.image, tt.port, r)
 		}
 	}
 }
@@ -192,9 +196,9 @@ func TestFallbackErrors(t *testing.T) {
 }
 
 func FuzzDecodeEC(f *testing.F) {
-	f.Add(byte(2), byte(100), byte(0x90), byte(2))
-	f.Fuzz(func(t *testing.T, apts, watts, adapt, dgdf byte) {
-		r := decodeEC(apts, watts, adapt, dgdf)
+	f.Add(byte(100), byte(0x90), byte(2))
+	f.Fuzz(func(t *testing.T, watts, adapt, dgdf byte) {
+		r := decodeEC(watts, adapt, dgdf)
 		if r.Source == 0 {
 			t.Fatal("no source")
 		}

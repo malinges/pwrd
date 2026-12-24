@@ -119,11 +119,6 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 		return fmt.Errorf("system bus: %w", err)
 	}
 	defer conn.Close()
-	// Owning our name is the single-instance lock: take it before touching
-	// any hardware.
-	if err := own(conn, api.Name); err != nil {
-		return err
-	}
 
 	root := sysfs.Root(opts.root)
 	profile, err := sysfs.NewProfile(root, log)
@@ -151,6 +146,13 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 	}
 	m, err := mirror.Export(conn, eng, auth, log)
 	if err != nil {
+		return err
+	}
+	// Owning our name is the single-instance lock: take it before touching
+	// any hardware, which only the engine's Run does. The objects are
+	// exported first, so a client reacting to the name finds them; calls
+	// before the first reading wait for it.
+	if err := own(conn, api.Name); err != nil {
 		return err
 	}
 

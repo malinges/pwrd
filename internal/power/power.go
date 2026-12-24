@@ -34,12 +34,9 @@ var legionPro5 = model{
 type model struct{ product, dsdt string }
 
 const (
-	offAPTS  = 0x3E // APTS bits 0-3 (adapter type, WMI), PDTT bit 6
 	offWatts = 0x50 // adapter rated wattage
 	offAdapt = 0xA3 // ACMO bit 3, ADPI bits 4-5, ADPT bit 7
 	offDGDF  = 0xBA // dGPU power-limit level
-
-	aptsRefused = 3
 )
 
 const (
@@ -76,20 +73,19 @@ func (s *Source) Read() (engine.PowerReading, error) {
 	if reason == engine.ReasonOK {
 		r, reason := s.readEC()
 		if reason == engine.ReasonOK {
-			return s.refusedByPort(r)
+			return s.withRefused(r)
 		}
 		return s.readFallback(reason)
 	}
 	return s.readFallback(reason)
 }
 
-// refusedByPort also counts a charger as refused, on battery, when a USB-C
-// port is online: a port can only be online on battery if a charger is
-// connected but not supplying. The EC sets APTS a moment after the port's
-// uevent, with no event of its own, so without this the refusal would only
-// be seen at the next resync.
-func (s *Source) refusedByPort(r engine.PowerReading) (engine.PowerReading, error) {
-	if r.Source != core.Battery || r.ChargerRefused {
+// withRefused sets ChargerRefused on battery: a USB-C port online on battery
+// means a charger connected but not supplying. The EC's APTS isn't used: it
+// is set a moment after the port's uevent with no event of its own, and it
+// stays 3 after the refused charger is unplugged.
+func (s *Source) withRefused(r engine.PowerReading) (engine.PowerReading, error) {
+	if r.Source != core.Battery {
 		return r, nil
 	}
 	online, err := s.usbcOnline()
@@ -142,15 +138,15 @@ func (s *Source) readEC() (engine.PowerReading, engine.FallbackReason) {
 		return engine.PowerReading{}, s.openFailure(err)
 	}
 	defer f.Close()
-	var b [4]byte
-	for i, off := range []int64{offAPTS, offWatts, offAdapt, offDGDF} {
+	var b [3]byte
+	for i, off := range []int64{offWatts, offAdapt, offDGDF} {
 		// One byte per read: ec_sys issues one EC transaction per byte, and
 		// reading only what's needed keeps the EC traffic minimal.
 		if _, err := f.ReadAt(b[i:i+1], off); err != nil {
 			return engine.PowerReading{}, engine.ReasonReadError
 		}
 	}
-	return decodeEC(b[0], b[1], b[2], b[3]), engine.ReasonOK
+	return decodeEC(b[0], b[1], b[2]), engine.ReasonOK
 }
 
 func (s *Source) openFailure(err error) engine.FallbackReason {
@@ -172,9 +168,9 @@ func (s *Source) openFailure(err error) engine.FallbackReason {
 
 // decodeEC maps the EC adapter fields to a reading. ACMO marks the
 // full-power slim tip, whether or not USB-C is also plugged in; any other
-// adapter the firmware accepts is restricted like USB-C. With no adapter,
-// APTS 3 means a USB-C charger the firmware refused: battery.
-func decodeEC(apts, watts, adapt, dgdf byte) engine.PowerReading {
+// adapter the firmware accepts is restricted like USB-C; no adapter is
+// battery.
+func decodeEC(watts, adapt, dgdf byte) engine.PowerReading {
 	r := engine.PowerReading{Detection: engine.DetectEC, AdapterWatts: uint32(watts), GPULevel: dgdf}
 	adpt, acmo := adapt&0x80 != 0, adapt&0x08 != 0
 	switch {
@@ -184,7 +180,6 @@ func decodeEC(apts, watts, adapt, dgdf byte) engine.PowerReading {
 		r.Source = core.USBC
 	default:
 		r.Source = core.Battery
-		r.ChargerRefused = apts&0x0F == aptsRefused
 	}
 	return r
 }
@@ -206,7 +201,7 @@ func (s *Source) readFallback(reason engine.FallbackReason) (engine.PowerReading
 	switch {
 	case !mains:
 		r.Source = core.Battery
-		r.ChargerRefused = usbc
+		r.ChargerRefused = usbc // see withRefused
 	case usbc:
 		r.Source = core.USBC
 	default:
