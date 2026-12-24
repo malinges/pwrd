@@ -28,6 +28,9 @@ type Status struct {
 	Revision   string
 	// LastError is the last reconcile failure, empty after a success.
 	LastError string
+	// CPUNotManaged says why the CPU settings aren't applied (the cpufreq
+	// driver isn't in a mode pwrd manages), empty when they are.
+	CPUNotManaged string
 }
 
 // Feed delivers status to one consumer without ever blocking the engine:
@@ -84,6 +87,9 @@ func (e *Engine) status() Status {
 	}
 	if e.lastErr != nil {
 		st.LastError = e.lastErr.Error()
+	}
+	if e.cpuUnmanaged != nil {
+		st.CPUNotManaged = e.cpuUnmanaged.Error()
 	}
 	return st
 }

@@ -208,7 +208,11 @@ func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 		detection += ": " + fmt.Sprint(s("PowerSourceDetectionReason"))
 	}
 	fmt.Fprintf(w, "source:    %s (detected by %s)\n", source, detection)
-	fmt.Fprintf(w, "cpu:       %s\n", formatSettings(s("Cpu").(map[string]dbus.Variant)))
+	cpu := formatSettings(s("Cpu").(map[string]dbus.Variant))
+	if why := s("CpuNotManaged").(string); why != "" {
+		cpu += " (not applied: " + why + ")"
+	}
+	fmt.Fprintf(w, "cpu:       %s\n", cpu)
 	if o, ok := overrideText(props); ok {
 		fmt.Fprintf(w, "override:  %s\n", o)
 	}

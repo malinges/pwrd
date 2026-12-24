@@ -63,7 +63,8 @@ type Engine struct {
 	revision     string
 	memoryDirty  bool
 	lastCPU      core.CPUSettings
-	cpuUnmanaged bool
+	// cpuUnmanaged says why the CPU settings aren't applied; nil when they are.
+	cpuUnmanaged error
 	lastErr      error
 	retry        time.Duration
 	retryTimer   *time.Timer
@@ -263,16 +264,16 @@ func (e *Engine) apply() error {
 	changes, err := e.opts.CPU.Apply(d.CPU)
 	switch {
 	case errors.Is(err, ErrCPUNotManaged):
-		if !e.cpuUnmanaged {
+		if e.cpuUnmanaged == nil || e.cpuUnmanaged.Error() != err.Error() {
 			e.log.Warn("CPU settings not applied", "err", err)
-			e.cpuUnmanaged = true
 		}
+		e.cpuUnmanaged = err
 	case err != nil:
 		errs = append(errs, fmt.Errorf("apply CPU settings: %w", err))
 	default:
-		if e.cpuUnmanaged {
+		if e.cpuUnmanaged != nil {
 			e.log.Info("CPU settings applied again")
-			e.cpuUnmanaged = false
+			e.cpuUnmanaged = nil
 		}
 		e.logCPU(d.CPU, changes)
 	}

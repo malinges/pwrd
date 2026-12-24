@@ -242,16 +242,20 @@ func TestCauseText(t *testing.T) {
 	}
 }
 
-func TestStatusChargerRefused(t *testing.T) {
+func TestStatusDegraded(t *testing.T) {
 	c, _, _ := setup(t, "")
 	props, err := c.props()
 	if err != nil {
 		t.Fatal(err)
 	}
 	props["PowerSource"], props["ChargerRefused"] = dbus.MakeVariant("battery"), dbus.MakeVariant(true)
+	props["CpuNotManaged"] = dbus.MakeVariant(`amd-pstate status is "passive"`)
 	var out strings.Builder
 	writeStatus(&out, props)
-	if want := "source:    battery, charger refused as too weak (detected by ec)"; !strings.Contains(out.String(), want) {
-		t.Errorf("status lacks %q:\n%s", want, out.String())
+	for _, want := range []string{"source:    battery, charger refused as too weak (detected by ec)",
+		`max_freq=max (not applied: amd-pstate status is "passive")`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("status lacks %q:\n%s", want, out.String())
+		}
 	}
 }

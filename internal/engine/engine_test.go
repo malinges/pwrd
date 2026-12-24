@@ -5,6 +5,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -193,10 +194,16 @@ func TestResyncCorrectsDrift(t *testing.T) {
 func TestCPUNotManagedIsNotAFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
-		r.CPU.SetErr(engine.ErrCPUNotManaged)
+		r.CPU.SetErr(fmt.Errorf("%w: amd-pstate status is \"passive\"", engine.ErrCPUNotManaged))
 		r.Start()
-		if st := status(t, r); st.LastError != "" {
-			t.Errorf("LastError = %q", st.LastError)
+		if st := status(t, r); st.LastError != "" || !strings.Contains(st.CPUNotManaged, "passive") {
+			t.Errorf("LastError = %q, CPUNotManaged = %q", st.LastError, st.CPUNotManaged)
+		}
+		r.CPU.SetErr(nil)
+		r.Power.Fire()
+		synctest.Wait()
+		if st := status(t, r); st.CPUNotManaged != "" {
+			t.Errorf("CPUNotManaged = %q once applied", st.CPUNotManaged)
 		}
 	})
 }

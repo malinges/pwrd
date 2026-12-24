@@ -101,6 +101,7 @@ func TestStatusProperties(t *testing.T) {
 		"PowerSourceDetectionReason": "ok",
 		"OverrideActive":             false,
 		"LastError":                  "",
+		"CpuNotManaged":              "",
 	} {
 		if got := e.get(name); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s = %#v, want %#v", name, got, want)
