@@ -19,22 +19,23 @@ import (
 const Version = 1
 
 type file struct {
-	Version         *int                  `toml:"version"`
-	BatteryAware    *bool                 `toml:"battery_aware"`
-	RememberProfile *bool                 `toml:"remember_profile"`
-	Profiles        map[string]profileDTO `toml:"profiles"`
+	Version         *int                `toml:"version"`
+	BatteryAware    *bool               `toml:"battery_aware"`
+	RememberProfile *bool               `toml:"remember_profile"`
+	Profiles        map[string]tableDTO `toml:"profiles"`
 }
 
-type profileDTO struct {
-	Governor *string `toml:"governor"`
-	EPP      *string `toml:"epp"`
-	Boost    *bool   `toml:"boost"`
-	MinFreq  *string `toml:"min_freq"`
-	MaxFreq  any     `toml:"max_freq"`
+// tableDTO is a profile's main table and its source tables. A
+// "default" source table is an unknown key: it would be a second spelling
+// of the main table.
+type tableDTO struct {
+	patchDTO
 
-	Battery *patchDTO `toml:"battery"`
-	USBC    *patchDTO `toml:"usb-c"`
-	SlimTip *patchDTO `toml:"slim-tip"`
+	Battery     *patchDTO `toml:"battery"`
+	USBCRefused *patchDTO `toml:"usb-c-refused"`
+	Charger     *patchDTO `toml:"charger"`
+	USBC        *patchDTO `toml:"usb-c"`
+	SlimTip     *patchDTO `toml:"slim-tip"`
 }
 
 type patchDTO struct {
@@ -45,9 +46,8 @@ type patchDTO struct {
 	MaxFreq  any     `toml:"max_freq"`
 }
 
-// Parse decodes and validates pwrd.toml. Unknown keys are errors. Profiles
-// left out keep their built-in defaults; a profile that is present must set
-// all five base settings.
+// Parse decodes and validates pwrd.toml. Unknown keys are errors. Every
+// table is partial: settings it leaves out are inherited (see pwrd.toml(5)).
 func Parse(text []byte) (core.Config, error) {
 	var f file
 	dec := toml.NewDecoder(bytes.NewReader(text))
@@ -75,59 +75,47 @@ func Parse(text []byte) (core.Config, error) {
 		remember = *f.RememberProfile
 	}
 
-	profiles := make(map[core.Profile]core.ProfileCPU, len(core.Profiles))
-	for _, p := range core.Profiles {
-		profiles[p] = defaults.Profile(p)
-	}
+	tables := map[core.TableKey]core.CPUPatch{}
 	var errs []error
 	for name, dto := range f.Profiles {
-		p, err := core.ParseProfile(name)
+		scope, err := core.ParseProfileScope(name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("profiles.%s: %w", name, err))
 			continue
 		}
-		pc, err := dto.toCore()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("profiles.%s: %w", name, err))
-			continue
+		for _, t := range []struct {
+			source core.SourceScope
+			dto    *patchDTO
+		}{
+			{core.DefaultSource, &dto.patchDTO},
+			{core.OnBattery, dto.Battery},
+			{core.OnUSBCRefused, dto.USBCRefused},
+			{core.OnCharger, dto.Charger},
+			{core.OnUSBC, dto.USBC},
+			{core.OnSlimTip, dto.SlimTip},
+		} {
+			// A table with no settings has no effect, and a source table
+			// implicitly creates its empty parent: both are dropped.
+			if t.dto == nil || t.dto.isEmpty() {
+				continue
+			}
+			key := core.TableKey{Profile: scope, Source: t.source}
+			patch, err := t.dto.toCore()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("profiles.%s: %w", key, err))
+				continue
+			}
+			tables[key] = patch
 		}
-		profiles[p] = pc
 	}
 	if len(errs) > 0 {
 		return core.Config{}, errors.Join(errs...)
 	}
-	return core.NewConfig(batteryAware, remember, profiles)
+	return core.NewConfig(batteryAware, remember, tables)
 }
 
-func (d profileDTO) toCore() (core.ProfileCPU, error) {
-	base := patchDTO{Governor: d.Governor, EPP: d.EPP, Boost: d.Boost, MinFreq: d.MinFreq, MaxFreq: d.MaxFreq}
-	patch, err := base.toCore()
-	if err != nil {
-		return core.ProfileCPU{}, err
-	}
-	if patch.Governor == nil || patch.EPP == nil || patch.Boost == nil || patch.MinFreq == nil || patch.MaxFreq == nil {
-		return core.ProfileCPU{}, errors.New("governor, epp, boost, min_freq and max_freq are all required")
-	}
-	pc := core.ProfileCPU{Base: core.CPUSettings{
-		Governor: *patch.Governor, EPP: *patch.EPP, Boost: *patch.Boost, MinFreq: *patch.MinFreq, MaxFreq: *patch.MaxFreq,
-	}}
-	for _, t := range []struct {
-		tier core.Tier
-		dto  *patchDTO
-	}{{core.TierBattery, d.Battery}, {core.TierUSBC, d.USBC}, {core.TierSlimTip, d.SlimTip}} {
-		if t.dto == nil {
-			continue
-		}
-		patch, err := t.dto.toCore()
-		if err != nil {
-			return core.ProfileCPU{}, fmt.Errorf("%s: %w", t.tier, err)
-		}
-		if pc.ByTier == nil {
-			pc.ByTier = map[core.Tier]core.CPUPatch{}
-		}
-		pc.ByTier[t.tier] = patch
-	}
-	return pc, nil
+func (d patchDTO) isEmpty() bool {
+	return d.Governor == nil && d.EPP == nil && d.Boost == nil && d.MinFreq == nil && d.MaxFreq == nil
 }
 
 func (d patchDTO) toCore() (core.CPUPatch, error) {
@@ -183,30 +171,17 @@ const header = `# pwrd configuration. See pwrd.toml(5).
 # change. "pwrctl config edit" saves your text as is.
 `
 
-// Format renders c in canonical form: every setting explicit, profiles in
-// firmware order. Parse(Format(c)) equals c.
+// Format renders c in canonical form: the user's tables only, in the order
+// of core.TableKeys. Parse(Format(c)) equals c.
 func Format(c core.Config) []byte {
 	var b strings.Builder
 	b.WriteString(header)
 	fmt.Fprintf(&b, "\nversion = %d\nbattery_aware = %t\nremember_profile = %t\n", Version, c.BatteryAware, c.RememberProfile)
-	for _, p := range core.Profiles {
-		pc := c.Profile(p)
-		fmt.Fprintf(&b, "\n[profiles.%s]\n", p)
-		writeSettings(&b, pc.Base)
-		for _, t := range core.Tiers {
-			patch, ok := pc.ByTier[t]
-			if !ok {
-				continue
-			}
-			fmt.Fprintf(&b, "\n[profiles.%s.%s]\n", p, t)
-			writePatch(&b, patch)
-		}
+	for k, patch := range c.Tables() {
+		fmt.Fprintf(&b, "\n[profiles.%s]\n", k)
+		writePatch(&b, patch)
 	}
 	return []byte(b.String())
-}
-
-func writeSettings(b *strings.Builder, s core.CPUSettings) {
-	writePatch(b, core.CPUPatch{Governor: &s.Governor, EPP: &s.EPP, Boost: &s.Boost, MinFreq: &s.MinFreq, MaxFreq: &s.MaxFreq})
 }
 
 func writePatch(b *strings.Builder, p core.CPUPatch) {

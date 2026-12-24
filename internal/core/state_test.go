@@ -261,15 +261,10 @@ func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
 	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
 	epp := EPPPower
 	s, _ = s.SetOverride(CPUPatch{EPP: &epp})
-	cfg := DefaultConfig()
-	pc := cfg.Profile(Balanced)
-	pc.Base.Governor, pc.Base.EPP = GovernorPerformance, EPPPerformance
-	all := map[Profile]ProfileCPU{}
-	for _, p := range Profiles {
-		all[p] = cfg.Profile(p)
-	}
-	all[Balanced] = ProfileCPU{Base: pc.Base}
-	cfg, err := NewConfig(true, true, all)
+	gov, perf := GovernorPerformance, EPPPerformance
+	cfg, err := NewConfig(true, true, map[TableKey]CPUPatch{
+		{ForProfile(Balanced), DefaultSource}: {Governor: &gov, EPP: &perf},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

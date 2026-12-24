@@ -1,0 +1,45 @@
+# pwrd configuration. See pwrd.toml(5) and docs/design.md.
+# Written by pwrd: comments are lost when pwrd rewrites this file after an API
+# change. "pwrctl config edit" saves your text as is.
+
+version = 1
+battery_aware = true
+remember_profile = true
+
+[profiles.low-power]
+governor = "powersave"
+epp = "power"
+boost = false
+min_freq = "lowest"
+max_freq = "max"
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = 4500000
+
+[profiles.balanced.battery]
+epp = "balance_power"
+
+[profiles.performance]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.max-power]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"
+
+[profiles.custom]
+governor = "performance"
+epp = "performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = "max"

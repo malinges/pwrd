@@ -75,8 +75,8 @@ func (s Source) Running(written Profile) Profile {
 	return Balanced
 }
 
-// Tier is the CPU-mapping column a source uses. A refused USB-C charger runs
-// as battery.
+// Tier groups sources for profile memory. A refused USB-C charger runs as
+// battery.
 type Tier uint8
 
 const (
@@ -98,17 +98,17 @@ func (t Tier) String() string {
 	return fmt.Sprintf("Tier(%d)", uint8(t))
 }
 
-// ParseTier parses a tier name, as used for per-source config tables.
+// ParseTier parses a tier name, as the state file spells it.
 func ParseTier(name string) (Tier, error) {
 	for _, t := range Tiers {
 		if tierNames[t] == name {
 			return t, nil
 		}
 	}
-	return 0, fmt.Errorf("unknown power source %q (want battery, usb-c or slim-tip)", name)
+	return 0, fmt.Errorf("unknown tier %q (want battery, usb-c or slim-tip)", name)
 }
 
-// Tier returns the CPU-mapping column for this source.
+// Tier returns the memory tier of this source.
 func (s Source) Tier() Tier {
 	switch s {
 	case USBC:

@@ -40,7 +40,7 @@ func TestStartupSubscribesBeforeReading(t *testing.T) {
 				t.Fatalf("event %d = %q, want %q (all: %v)", i, got[i], w, got)
 			}
 		}
-		if got := r.CPU.Get(); got != core.DefaultConfig().CPU(core.Balanced, core.TierSlimTip) {
+		if got := r.CPU.Get(); got != core.DefaultConfig().CPU(core.Balanced, core.SlimTip) {
 			t.Errorf("CPU = %+v", got)
 		}
 	})
@@ -93,7 +93,7 @@ func TestSourceDebounceAndMemory(t *testing.T) {
 		if st.Source != core.Battery || r.Profile.Get() != core.LowPower {
 			t.Fatalf("after debounce: source %s, profile %s", st.Source, r.Profile.Get())
 		}
-		if st.Desired.CPU != core.DefaultConfig().CPU(core.LowPower, core.TierBattery) {
+		if st.Desired.CPU != core.DefaultConfig().CPU(core.LowPower, core.Battery) {
 			t.Errorf("CPU = %+v", st.Desired.CPU)
 		}
 	})
@@ -305,6 +305,45 @@ func TestSetBatteryAware(t *testing.T) {
 		if err != nil || saved.BatteryAware {
 			t.Errorf("saved config: %v", err)
 		}
+		if again := config.Format(saved); string(again) != string(configs[0]) {
+			t.Errorf("saved config is not canonical:\n%s", configs[0])
+		}
+	})
+}
+
+// Partial and default tables resolve per source, and battery_aware off
+// reads the source-less tables.
+func TestReplaceConfigInherits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		text := []byte(`version = 1
+[profiles.default]
+max_freq = 4000000
+[profiles.default.charger]
+boost = false
+[profiles.balanced.usb-c-refused]
+epp = "power"
+`)
+		if _, err := r.Engine.ReplaceConfig(ctx, text, status(t, r).Revision); err != nil {
+			t.Fatal(err)
+		}
+		check := func(when string, epp core.EPP, boost bool) {
+			t.Helper()
+			synctest.Wait()
+			got := r.CPU.Get()
+			if got.EPP != epp || got.Boost != boost || got.MaxFreq.String() != "4000000" || got.Governor != core.Powersave {
+				t.Errorf("%s: CPU = %+v", when, got)
+			}
+		}
+		check("slim-tip", core.EPPBalancePerformance, false)
+		r.Power.Set(ec(core.USBCRefused))
+		time.Sleep(2100 * time.Millisecond)
+		check("usb-c-refused", core.EPPPower, true)
+		if err := r.Engine.SetBatteryAware(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		check("battery_aware off", core.EPPBalancePerformance, true)
 	})
 }
 

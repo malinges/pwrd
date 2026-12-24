@@ -208,7 +208,7 @@ func TestConfig(t *testing.T) {
 	if err := e.call("GetConfig").Store(&text, &rev); err != nil {
 		t.Fatal(err)
 	}
-	if rev != e.get("ConfigRevision") || !strings.Contains(text, "[profiles.balanced]") {
+	if rev != e.get("ConfigRevision") || !strings.Contains(text, "version = 1") {
 		t.Fatalf("GetConfig = %q, %s", text, rev)
 	}
 	wantErr(t, e.call("ReplaceConfig", text, "stale").Err, ErrStaleRevision)

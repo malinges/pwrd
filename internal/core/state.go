@@ -301,7 +301,7 @@ func (s State) effectiveHold() (HoldKind, bool) {
 // selectionMapped is the configured CPU settings for the manual selection on
 // the current source: what the override applies to.
 func (s State) selectionMapped() CPUSettings {
-	return s.config.CPU(s.source.Running(s.selected), s.source.Tier())
+	return s.config.CPU(s.source.Running(s.selected), s.source)
 }
 
 // Desired computes what the shell must apply. CPU follows the profile file's
@@ -310,7 +310,7 @@ func (s State) selectionMapped() CPUSettings {
 // the selection.
 func (s State) Desired() Desired {
 	running := s.source.Running(s.written)
-	d := Desired{Profile: s.selected, Running: running, CPU: s.config.CPU(running, s.source.Tier())}
+	d := Desired{Profile: s.selected, Running: running, CPU: s.config.CPU(running, s.source)}
 	if k, ok := s.effectiveHold(); ok {
 		d.Profile = k.Profile()
 		return d

@@ -150,6 +150,19 @@ func (p CPUPatch) IsEmpty() bool {
 	return p.Governor == nil && p.EPP == nil && p.Boost == nil && p.MinFreq == nil && p.MaxFreq == nil
 }
 
+// clone returns a copy that shares no memory with p.
+func (p CPUPatch) clone() CPUPatch {
+	return CPUPatch{Governor: clonePtr(p.Governor), EPP: clonePtr(p.EPP), Boost: clonePtr(p.Boost), MinFreq: clonePtr(p.MinFreq), MaxFreq: clonePtr(p.MaxFreq)}
+}
+
+func clonePtr[T any](v *T) *T {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
 // Apply returns base with the patch's fields replaced, and validates the result.
 func (p CPUPatch) Apply(base CPUSettings) (CPUSettings, error) {
 	out := base

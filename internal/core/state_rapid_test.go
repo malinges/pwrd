@@ -29,8 +29,41 @@ func genPatch(t *rapid.T) CPUPatch {
 		b := rapid.Bool().Draw(t, "boost")
 		p.Boost = &b
 	}
+	if rapid.Bool().Draw(t, "setMin") {
+		m := rapid.SampledFrom([]MinFreq{MinLowest, MinLowestNonlinear}).Draw(t, "min")
+		p.MinFreq = &m
+	}
+	if rapid.Bool().Draw(t, "setMax") {
+		m := rapid.SampledFrom([]MaxFreq{MaxHardware, {khz: 3_000_000}, {khz: 4_500_000}}).Draw(t, "max")
+		p.MaxFreq = &m
+	}
 	return p
 }
+
+// genTables draws a few tables, some of them unreachable.
+func genTables(t *rapid.T) map[TableKey]CPUPatch {
+	keys := rapid.SliceOfNDistinct(rapid.SampledFrom(TableKeys), 0, 6, rapid.ID).Draw(t, "keys")
+	tables := make(map[TableKey]CPUPatch, len(keys))
+	for _, k := range keys {
+		tables[k] = genPatch(t)
+	}
+	return tables
+}
+
+// genConfig draws a valid config.
+var genConfig = rapid.Custom(func(t *rapid.T) *Config {
+	tables := genTables(t)
+	for k := range tables {
+		if !k.reachable() {
+			delete(tables, k)
+		}
+	}
+	c, err := NewConfig(rapid.Bool().Draw(t, "batteryAware"), rapid.Bool().Draw(t, "remember"), tables)
+	if err != nil {
+		return nil
+	}
+	return &c
+}).Filter(func(c *Config) bool { return c != nil })
 
 // machine drives State through random sequences of every input, playing the
 // shell's part (writing the desired profile) as one of the actions.
@@ -63,7 +96,7 @@ func (m *machine) Check(t *rapid.T) {
 	if d.OverrideApplied != wantApplied {
 		t.Fatalf("OverrideApplied = %v, want %v", d.OverrideApplied, wantApplied)
 	}
-	if !d.OverrideApplied && d.CPU != m.s.Config().CPU(d.Running, m.s.Source().Tier()) {
+	if !d.OverrideApplied && d.CPU != m.s.Config().CPU(d.Running, m.s.Source()) {
 		t.Fatal("CPU differs from the mapping without an override")
 	}
 	seen := map[Cookie]bool{}
@@ -157,16 +190,13 @@ func (m *machine) SetOverride(t *rapid.T) {
 func (m *machine) ClearOverride(t *rapid.T) { m.s = m.s.ClearOverride() }
 
 func (m *machine) ReplaceConfig(t *rapid.T) {
-	cfg := DefaultConfig()
-	cfg.BatteryAware = rapid.Bool().Draw(t, "batteryAware")
-	cfg.RememberProfile = rapid.Bool().Draw(t, "remember")
-	m.s, _ = m.s.ReplaceConfig(cfg)
+	m.s, _ = m.s.ReplaceConfig(*genConfig.Draw(t, "config"))
 }
 
 func TestStateMachine(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		obs := Observation{Profile: genProfile.Draw(t, "profile"), Source: genSource.Draw(t, "source")}
-		m := &machine{s: Start(DefaultConfig(), Memory{}, obs), now: t0}
+		m := &machine{s: Start(*genConfig.Draw(t, "config"), Memory{}, obs), now: t0}
 		t.Repeat(rapid.StateMachineActions(m))
 	})
 }
