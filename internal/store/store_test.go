@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/malinges/pwrd/internal/core"
+	"github.com/malinges/pwrd/internal/engine"
 )
 
 // faulty wraps osOps and fails one named step.
@@ -82,7 +84,7 @@ func TestWriteFileFaults(t *testing.T) {
 		path := filepath.Join(dir, "pwrd.toml")
 		os.WriteFile(path, []byte("old"), 0o644)
 		err := writeFile(faulty{step: step}, path, []byte("new"), 0o644)
-		if !errors.Is(err, errInjected) {
+		if !errors.Is(err, errInjected) || errors.Is(err, engine.ErrNotDurable) {
 			t.Errorf("%s: err = %v", step, err)
 		}
 		if b, _ := os.ReadFile(path); string(b) != "old" {
@@ -95,8 +97,11 @@ func TestWriteFileFaults(t *testing.T) {
 	// A directory fsync failure is reported, though the content is in place.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "pwrd.toml")
-	if err := writeFile(faulty{step: "syncdir"}, path, []byte("new"), 0o644); !errors.Is(err, errInjected) {
+	if err := writeFile(faulty{step: "syncdir"}, path, []byte("new"), 0o644); !errors.Is(err, errInjected) || !errors.Is(err, engine.ErrNotDurable) {
 		t.Errorf("syncdir: err = %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "new" {
+		t.Errorf("syncdir: target holds %q", b)
 	}
 }
 
@@ -154,7 +159,9 @@ func TestKill9(t *testing.T) {
 	if os.Getenv("PWRD_KILL9_CHILD") != "" {
 		path := os.Getenv("PWRD_KILL9_PATH")
 		for i := 0; ; i++ {
-			writeFile(osOps{}, path, version(i%2), 0o644)
+			if err := writeFile(osOps{}, path, version(i%2), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if testing.Short() {
@@ -173,6 +180,9 @@ func TestKill9(t *testing.T) {
 		time.Sleep(time.Duration(20+i*7) * time.Millisecond)
 		cmd.Process.Kill()
 		cmd.Wait()
+		if !cmd.ProcessState.Sys().(syscall.WaitStatus).Signaled() {
+			t.Fatalf("writer %d stopped by itself: %v", i, cmd.ProcessState)
+		}
 		b, err := os.ReadFile(path)
 		if err != nil || !(bytes.Equal(b, version(0)) || bytes.Equal(b, version(1))) {
 			t.Fatalf("after kill %d: %d bytes, %v", i, len(b), err)

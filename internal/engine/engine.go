@@ -33,7 +33,7 @@ type Options struct {
 	Writer  ProfileWriter
 	Store   Store
 
-	// ConfigText is the config file's content, already known to parse.
+	// ConfigText is the config file's content.
 	ConfigText []byte
 	Memory     core.Memory
 
@@ -50,7 +50,11 @@ type Engine struct {
 	cmds  chan command
 	wake  chan struct{}
 	ready chan struct{}
-	feeds []*Feed
+	// stopped is closed when Run returns.
+	stopped chan struct{}
+	feeds   []*Feed
+	// config is ConfigText parsed, the initial state's config.
+	config core.Config
 
 	// Owned by the Run goroutine.
 	s            core.State
@@ -70,7 +74,8 @@ type Engine struct {
 
 type command func(e *Engine)
 
-// New checks the options and builds an Engine.
+// New parses the config and builds an Engine. An invalid config is an
+// ErrInvalidConfig.
 func New(opts Options) (*Engine, error) {
 	if opts.Profile == nil || opts.Power == nil || opts.CPU == nil || opts.Writer == nil || opts.Store == nil {
 		return nil, errors.New("engine: missing port")
@@ -81,12 +86,20 @@ func New(opts Options) (*Engine, error) {
 	if opts.Resync <= 0 {
 		opts.Resync = DefaultResync
 	}
+	cfg, err := config.Parse(opts.ConfigText)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
 	return &Engine{
-		opts:  opts,
-		log:   opts.Logger,
-		cmds:  make(chan command),
-		wake:  make(chan struct{}, 1),
-		ready: make(chan struct{}),
+		opts:       opts,
+		log:        opts.Logger,
+		cmds:       make(chan command),
+		wake:       make(chan struct{}, 1),
+		ready:      make(chan struct{}),
+		stopped:    make(chan struct{}),
+		config:     cfg,
+		configText: opts.ConfigText,
+		revision:   revisionOf(opts.ConfigText),
 	}, nil
 }
 
@@ -110,14 +123,10 @@ func (e *Engine) notify() {
 }
 
 // Run subscribes every sensor, then reads and applies, then serves events
-// and commands until ctx is done. It returns an error only if startup fails.
+// and commands until ctx is done. It returns an error only if a sensor can't
+// be watched. Call it once.
 func (e *Engine) Run(ctx context.Context) error {
-	text := e.opts.ConfigText
-	cfg, err := config.Parse(text)
-	if err != nil {
-		return fmt.Errorf("config: %w", err)
-	}
-	e.configText, e.revision = text, revisionOf(text)
+	defer close(e.stopped)
 
 	// Subscribe before the first read, so a change during startup is seen.
 	if err := e.opts.Profile.Subscribe(ctx, e.notify); err != nil {
@@ -136,7 +145,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	for {
 		obs, err := e.read()
 		if err == nil {
-			e.s = core.Start(cfg, e.opts.Memory, obs)
+			e.s = core.Start(e.config, e.opts.Memory, obs)
 			e.log.Info("started", "profile", obs.Profile, "source", obs.Source,
 				"detection", e.power.Detection, "detection_reason", e.power.Reason,
 				"selected", e.s.Selected())
@@ -145,7 +154,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		e.fail(err)
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil
 		case <-e.retryTimer.C:
 		case <-e.wake:
 		}
@@ -297,7 +306,7 @@ func (e *Engine) logCPU(want core.CPUSettings, changes []CPUChange) {
 		level, msg = slog.LevelWarn, "CPU settings drifted, corrected"
 	}
 	e.lastCPU = want
-	e.log.Log(context.Background(), level, msg, "settings", fmt.Sprintf("%+v", want), "changes", len(changes),
+	e.log.Log(context.Background(), level, msg, "settings", want.String(), "changes", len(changes),
 		"first", changes[0].Path, "from", changes[0].From, "to", changes[0].To)
 }
 

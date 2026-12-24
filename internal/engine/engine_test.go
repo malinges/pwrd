@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -36,10 +38,8 @@ func TestStartupSubscribesBeforeReading(t *testing.T) {
 		r.Start()
 		want := []string{"subscribe profile", "subscribe power", "read profile", "read power"}
 		got := r.Events.All()
-		for i, w := range want {
-			if got[i] != w {
-				t.Fatalf("event %d = %q, want %q (all: %v)", i, got[i], w, got)
-			}
+		if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+			t.Fatalf("events = %v, want %v first", got, want)
 		}
 		if got := r.CPU.Get(); got != enginetest.Config().CPU(core.Balanced, core.SlimTip) {
 			t.Errorf("CPU = %+v", got)
@@ -183,6 +183,9 @@ func TestResyncCorrectsDrift(t *testing.T) {
 		synctest.Wait()
 		if got := r.CPU.Get(); got != want {
 			t.Errorf("drift not corrected: %+v", got)
+		}
+		if log := r.Log.String(); !strings.Contains(log, "CPU settings drifted, corrected") {
+			t.Errorf("drift not logged:\n%s", log)
 		}
 	})
 }
@@ -361,6 +364,158 @@ func TestCommandsWaitForReady(t *testing.T) {
 		defer cancel()
 		if err := r.Engine.SetProfile(c, core.LowPower); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("before Run: %v", err)
+		} else if !errors.Is(err, engine.ErrNotReady) {
+			t.Errorf("before Run: %v, want ErrNotReady", err)
+		}
+	})
+}
+
+func TestStopBeforeFirstReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Profile.SetErr(errors.New("ENOENT"))
+		c, cancel := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- r.Engine.Run(c) }()
+		time.Sleep(500 * time.Millisecond)
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run = %v, want a clean stop", err)
+		}
+		if _, err := r.Engine.Status(ctx); !errors.Is(err, engine.ErrStopped) {
+			t.Errorf("Status after the stop: %v", err)
+		}
+	})
+}
+
+// A cancelled command either never ran, or its result is returned: a hold
+// always reaches the caller that must release it. Meant for -race too.
+func TestCancelledCommands(t *testing.T) {
+	r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+	r.Start()
+	held := 0
+	for range 1000 {
+		c, cancel := context.WithCancel(ctx)
+		go cancel()
+		cookie, err := r.Engine.AddHold(c, core.Hold{Kind: core.HoldPerformance})
+		if (cookie != 0) != (err == nil) {
+			t.Fatalf("cookie %d, error %v", cookie, err)
+		}
+		if cookie != 0 {
+			held++
+		}
+	}
+	if got := len(r.Status().Holds); got != held {
+		t.Errorf("%d holds in the engine, callers know of %d", got, held)
+	}
+}
+
+func TestNewRejectsInvalidConfig(t *testing.T) {
+	r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+	_, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Writer: r.Writer, Store: r.Store, ConfigText: []byte("version = 9\n")})
+	if !errors.Is(err, engine.ErrInvalidConfig) {
+		t.Errorf("New = %v", err)
+	}
+}
+
+// A hand edit pwrd hasn't loaded is never overwritten.
+func TestHandEditIsKept(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		edited := []byte("# by hand\n" + enginetest.ConfigText)
+		r.Store.HandEdit(edited)
+		if err := r.Engine.SetBatteryAware(ctx, false); !errors.Is(err, engine.ErrStaleRevision) {
+			t.Errorf("SetBatteryAware: %v", err)
+		}
+		st := status(t, r)
+		if _, err := r.Engine.ReplaceConfig(ctx, []byte(enginetest.ConfigText+"# x\n"), st.Revision); !errors.Is(err, engine.ErrStaleRevision) {
+			t.Errorf("ReplaceConfig: %v", err)
+		}
+		if got, _ := r.Store.LoadConfig(); string(got) != string(edited) || !st.Config.BatteryAware {
+			t.Errorf("file %q, battery_aware %t", got, st.Config.BatteryAware)
+		}
+	})
+}
+
+// A save that took effect without being durable is applied, as a restart
+// would, and reported.
+func TestNotDurableConfigIsApplied(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		r.Store.SetErr(engine.ErrNotDurable)
+		if err := r.Engine.SetBatteryAware(ctx, false); !errors.Is(err, engine.ErrNotDurable) {
+			t.Errorf("SetBatteryAware = %v", err)
+		}
+		st := status(t, r)
+		if file, _ := r.Store.LoadConfig(); st.Config.BatteryAware || st.Revision != engine.RevisionOf(file) {
+			t.Error("the engine's config is not the file's")
+		}
+	})
+}
+
+func TestMemorySaveIsRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		r.Store.SetErr(errors.New("ENOSPC"))
+		if err := r.Engine.SetProfile(ctx, core.Performance); !errors.Is(err, engine.ErrNotApplied) {
+			t.Fatalf("SetProfile = %v", err)
+		}
+		r.Store.SetErr(nil)
+		time.Sleep(engine.RetryMin)
+		if st := status(t, r); st.LastError != "" {
+			t.Errorf("LastError = %q", st.LastError)
+		}
+		if p, _ := r.Store.LastMemory().Get(core.SlimTip); p != core.Performance {
+			t.Errorf("saved %v", p)
+		}
+	})
+}
+
+// The backoff is capped at the resync period, and starts over after a success.
+func TestBackoffCapAndReset(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		r.Power.SetErr(errors.New("EIO"))
+		r.Power.Fire()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		before := r.Power.Reads()
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		// At most one retry and one resync a minute.
+		if got := r.Power.Reads() - before; got < 10 || got > 20 {
+			t.Errorf("%d reads in 10 min of failures, want 10 to 20", got)
+		}
+		r.Power.SetErr(nil)
+		r.Power.Fire()
+		if st := status(t, r); st.LastError != "" {
+			t.Fatalf("LastError = %q", st.LastError)
+		}
+		r.Power.SetErr(errors.New("EIO"))
+		r.Power.Fire()
+		synctest.Wait()
+		before = r.Power.Reads()
+		time.Sleep(engine.RetryMin)
+		synctest.Wait()
+		if r.Power.Reads() == before {
+			t.Error("no retry after 1 s: the backoff did not start over")
+		}
+	})
+}
+
+func TestOverrideLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		if err := r.Engine.SetOverride(ctx, core.CPUPatch{Boost: new(false)}); err != nil {
+			t.Fatal(err)
+		}
+		if log := r.Log.String(); !strings.Contains(log, `override="boost=false"`) {
+			t.Errorf("log:\n%s", log)
 		}
 	})
 }

@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/malinges/pwrd/internal/engine"
 )
 
 // file is the part of *os.File a durable write uses.
@@ -49,8 +51,10 @@ func tempPattern(path string) string { return "." + filepath.Base(path) + ".tmp-
 // writeFile replaces path with data durably: a temp file in the same
 // directory (created with O_EXCL), fsync, rename over path, then fsync the
 // directory, since the rename is a change to the directory and without that
-// fsync a crash can bring back the old file after success was reported. Any
-// failure leaves path untouched and removes the temp file.
+// fsync a crash can bring back the old file after success was reported. A
+// failure leaves path untouched and removes the temp file, except when only
+// the last step fails: then data is in place, and the error is an
+// engine.ErrNotDurable.
 func writeFile(ops fsOps, path string, data []byte, perm fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
 	f, err := ops.CreateTemp(dir, tempPattern(path))
@@ -82,9 +86,7 @@ func writeFile(ops fsOps, path string, data []byte, perm fs.FileMode) (err error
 		return fmt.Errorf("rename to %s: %w", path, err)
 	}
 	if err := ops.SyncDir(dir); err != nil {
-		// The new content is in place but may not survive a crash. Report
-		// failure; the caller's retry rewrites it.
-		return fmt.Errorf("fsync %s: %w", dir, err)
+		return fmt.Errorf("%w: fsync %s: %w", engine.ErrNotDurable, dir, err)
 	}
 	return nil
 }

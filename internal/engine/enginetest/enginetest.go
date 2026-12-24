@@ -4,8 +4,9 @@
 package enginetest
 
 import (
+	"bytes"
 	"context"
-	"io"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -221,19 +222,34 @@ func (w *Writer) Writes() int {
 // Store is a fake engine.Store recording what was saved.
 type Store struct {
 	mu       sync.Mutex
+	file     []byte // the config file
 	memories []core.Memory
 	configs  [][]byte
 	err      error
 }
 
+func (s *Store) LoadConfig() ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.file, nil
+}
+
+// HandEdit replaces the config file, as a user's editor would.
+func (s *Store) HandEdit(text []byte) {
+	s.mu.Lock()
+	s.file = text
+	s.mu.Unlock()
+}
+
 func (s *Store) SaveConfig(text []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.err != nil {
+	if s.err != nil && !errors.Is(s.err, engine.ErrNotDurable) {
 		return s.err
 	}
+	s.file = text
 	s.configs = append(s.configs, text)
-	return nil
+	return s.err
 }
 
 func (s *Store) SaveMemory(m core.Memory) error {
@@ -269,6 +285,24 @@ func (s *Store) LastMemory() core.Memory {
 	return m[len(m)-1]
 }
 
+// Log is what the engine logged, as text.
+type Log struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *Log) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *Log) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // EC is a reading from the EC.
 func EC(s core.Source) engine.PowerReading {
 	return engine.PowerReading{Source: s, Detection: engine.DetectEC}
@@ -283,6 +317,7 @@ type Rig struct {
 	CPU     *CPU
 	Writer  *Writer
 	Store   *Store
+	Log     *Log
 	Engine  *engine.Engine
 	// Feed is a status feed taken before Run, for tests that read it.
 	Feed *engine.Feed
@@ -295,12 +330,12 @@ type Rig struct {
 func New(t testing.TB, p core.Profile, src core.Source, mem core.Memory) *Rig {
 	t.Helper()
 	ev := &EventLog{}
-	r := &Rig{T: t, Events: ev, CPU: &CPU{}, Store: &Store{}}
+	r := &Rig{T: t, Events: ev, CPU: &CPU{}, Store: &Store{file: []byte(ConfigText)}, Log: &Log{}}
 	r.Profile = &Sensor[core.Profile]{v: p, events: ev, name: "profile"}
 	r.Power = &Sensor[engine.PowerReading]{v: EC(src), events: ev, name: "power"}
 	r.Writer = &Writer{target: r.Profile}
 	e, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Writer: r.Writer, Store: r.Store,
-		ConfigText: []byte(ConfigText), Memory: mem, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		ConfigText: []byte(ConfigText), Memory: mem, Logger: slog.New(slog.NewTextHandler(r.Log, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}

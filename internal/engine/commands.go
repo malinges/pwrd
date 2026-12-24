@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 )
 
 var (
-	// ErrStaleRevision: ReplaceConfig's expected revision is not the current one.
+	// ErrStaleRevision: the config is not the one the change was based on.
 	ErrStaleRevision = errors.New("config changed since it was read")
 	// ErrInvalidConfig wraps config validation errors.
 	ErrInvalidConfig = errors.New("invalid config")
@@ -23,22 +24,29 @@ var (
 	ErrNotApplied = errors.New("accepted but not applied yet, retrying")
 	// ErrNotSaved: saving the config failed, so nothing changed.
 	ErrNotSaved = errors.New("config not saved")
+	// ErrNotReady: the context ended before the first reading of the hardware.
+	ErrNotReady = errors.New("no reading of the hardware yet, see pwrd's log")
+	// ErrStopped: the engine has stopped.
+	ErrStopped = errors.New("pwrd is stopping")
 )
 
-// do runs cmd on the engine goroutine and waits for its result. It blocks
-// until Ready, or until ctx is done.
+// do runs cmd on the engine goroutine and returns its result. It waits for
+// the engine to take cmd until ctx is done; once taken, cmd runs to its end
+// and do reports it, so a command either never runs or its result is known.
 func (e *Engine) do(ctx context.Context, cmd func(e *Engine) error) error {
 	reply := make(chan error, 1)
 	select {
 	case e.cmds <- func(e *Engine) { reply <- cmd(e) }:
+		return <-reply
+	case <-e.stopped:
+		return ErrStopped
 	case <-ctx.Done():
-		return ctx.Err()
-	}
-	select {
-	case err := <-reply:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-e.ready:
+			return ctx.Err()
+		default:
+			return fmt.Errorf("%w: %w", ErrNotReady, ctx.Err())
+		}
 	}
 }
 
@@ -54,15 +62,7 @@ func (e *Engine) commit(eff core.Effects) error {
 // SetProfile makes p the manual selection: holds are released and the
 // override cleared.
 func (e *Engine) SetProfile(ctx context.Context, p core.Profile) error {
-	return e.do(ctx, func(e *Engine) error {
-		s, eff, err := e.s.SetProfile(p)
-		if err != nil {
-			return err
-		}
-		e.log.Info("profile set", "profile", p, "released_holds", len(eff.Released))
-		e.s = s
-		return e.commit(eff)
-	})
+	return e.do(ctx, func(e *Engine) error { return e.setProfile(p) })
 }
 
 // SetProfileUnlessCurrent is SetProfile, except that it does nothing when p
@@ -73,14 +73,18 @@ func (e *Engine) SetProfileUnlessCurrent(ctx context.Context, p core.Profile) er
 		if e.s.Desired().Profile == p {
 			return nil
 		}
-		s, eff, err := e.s.SetProfile(p)
-		if err != nil {
-			return err
-		}
-		e.log.Info("profile set", "profile", p, "released_holds", len(eff.Released))
-		e.s = s
-		return e.commit(eff)
+		return e.setProfile(p)
 	})
+}
+
+func (e *Engine) setProfile(p core.Profile) error {
+	s, eff, err := e.s.SetProfile(p)
+	if err != nil {
+		return err
+	}
+	e.log.Info("profile set", "profile", p, "released_holds", len(eff.Released))
+	e.s = s
+	return e.commit(eff)
 }
 
 // AddHold adds a hold and returns its cookie.
@@ -131,7 +135,7 @@ func (e *Engine) SetOverride(ctx context.Context, p core.CPUPatch) error {
 		if err != nil {
 			return err
 		}
-		e.log.Info("override set", "override", fmt.Sprintf("%+v", p))
+		e.log.Info("override set", "override", p.String())
 		e.s = s
 		return e.commit(core.Effects{})
 	})
@@ -176,10 +180,22 @@ func (e *Engine) SetBatteryAware(ctx context.Context, on bool) error {
 	})
 }
 
+// saveConfig saves and applies a config, unless the file was edited by hand
+// since pwrd loaded it: overwriting it would lose that edit.
 func (e *Engine) saveConfig(text []byte, cfg core.Config, rev *string) error {
-	if err := e.opts.Store.SaveConfig(text); err != nil {
+	onDisk, err := e.opts.Store.LoadConfig()
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrNotSaved, err)
 	}
+	if !bytes.Equal(onDisk, e.configText) {
+		return fmt.Errorf("%w: the file was edited outside pwrd; restart pwrd to load it", ErrStaleRevision)
+	}
+	saveErr := e.opts.Store.SaveConfig(text)
+	if saveErr != nil && !errors.Is(saveErr, ErrNotDurable) {
+		return fmt.Errorf("%w: %w", ErrNotSaved, saveErr)
+	}
+	// When it is only not durable, the file holds the new config: apply it,
+	// as a restart would, and still report the failure.
 	e.configText, e.revision = text, revisionOf(text)
 	*rev = e.revision
 	e.log.Info("config replaced", "revision", e.revision)
@@ -190,7 +206,10 @@ func (e *Engine) saveConfig(text []byte, cfg core.Config, rev *string) error {
 		eff.Released = rel.Released
 	}
 	e.s = s
-	return e.commit(eff)
+	if err := e.commit(eff); err != nil {
+		return err
+	}
+	return saveErr
 }
 
 // Status returns the current status.

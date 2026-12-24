@@ -111,8 +111,14 @@ type ProfileWriter interface {
 	Write(p core.Profile) error
 }
 
+// ErrNotDurable is returned by a Store whose save took effect but may not
+// survive a crash. Any other error means the file is unchanged.
+var ErrNotDurable = errors.New("saved, but may not survive a crash")
+
 // Store persists the config text and the per-source memory durably.
 type Store interface {
+	// LoadConfig returns the config text as it is now.
+	LoadConfig() ([]byte, error)
 	SaveConfig(text []byte) error
 	SaveMemory(m core.Memory) error
 }
