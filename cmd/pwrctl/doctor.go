@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -110,7 +108,7 @@ func diagnose(f facts) []finding {
 	case u.err != nil:
 	case u.active == "active":
 		add(levelOK, "%s is running", pwrdUnit)
-	case u.status == exitConfig:
+	case u.status == config.ExitInvalid:
 		add(levelFail, "%s stopped on an invalid config; fix it (see below), then: sudo systemctl restart %s", pwrdUnit, pwrdUnit)
 	default:
 		add(levelFail, "%s is %s (result: %s); see journalctl -u pwrd", pwrdUnit, u.active, u.result)
@@ -139,7 +137,7 @@ func diagnose(f facts) []finding {
 			add(levelFail, "%s is invalid: %v", f.configPath, err)
 		} else if f.props == nil {
 			add(levelOK, "%s is valid", f.configPath)
-		} else if rev, _ := f.props["ConfigRevision"].Value().(string); rev != revision(f.config) {
+		} else if rev, _ := f.props["ConfigRevision"].Value().(string); rev != config.Revision(f.config) {
 			add(levelWarn, "%s was edited since pwrd loaded it, so pwrd runs the old one and refuses config changes: sudo systemctl restart %s", f.configPath, pwrdUnit)
 		} else {
 			add(levelOK, "%s is valid and loaded", f.configPath)
@@ -193,15 +191,6 @@ func diagnosePwrd(f facts) []finding {
 		add(levelWarn, "pwrd's last apply failed and is being retried: %s", e)
 	}
 	return out
-}
-
-// exitConfig is the status pwrd exits with on an invalid config (EX_CONFIG).
-const exitConfig = 78
-
-// revision is the config's ConfigRevision: the hex SHA-256 of the file.
-func revision(text []byte) string {
-	sum := sha256.Sum256(text)
-	return hex.EncodeToString(sum[:])
 }
 
 // gather collects the facts: units from systemd over D-Bus, names from the

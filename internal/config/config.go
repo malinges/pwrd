@@ -5,6 +5,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +19,18 @@ import (
 
 // Version is the config format version this package reads and writes.
 const Version = 1
+
+// ExitInvalid is the status pwrd exits with on an invalid config: sysexits.h's
+// EX_CONFIG. The unit doesn't restart pwrd on it, since a bad config stays
+// bad until someone edits it, and pwrctl doctor reads it as that cause.
+const ExitInvalid = 78
+
+// Revision identifies a config file's text, as ConfigRevision reports it:
+// the hex SHA-256 of its bytes.
+func Revision(text []byte) string {
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])
+}
 
 type file struct {
 	Version         *int                `toml:"version"`

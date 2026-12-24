@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/malinges/pwrd/internal/api"
 	"github.com/malinges/pwrd/internal/bus/bustest"
+	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/mirror"
 )
 
@@ -226,8 +228,20 @@ func TestInvalidConfigStops(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: run = %v", name, err)
 		}
-		if got := exitCode(err); got != exitConfig {
-			t.Errorf("%s: exit code %d, want %d", name, got, exitConfig)
+		if got := exitCode(err); got != config.ExitInvalid {
+			t.Errorf("%s: exit code %d, want %d", name, got, config.ExitInvalid)
 		}
+	}
+}
+
+// The unit doesn't restart pwrd on the status it exits with on a bad config.
+func TestUnitKnowsExitInvalid(t *testing.T) {
+	unit, err := os.ReadFile("../../dist/pwrd.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\nRestartPreventExitStatus=" + strconv.Itoa(config.ExitInvalid) + "\n"
+	if !strings.Contains(string(unit), want) {
+		t.Errorf("dist/pwrd.service lacks %q", strings.TrimSpace(want))
 	}
 }

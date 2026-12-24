@@ -197,7 +197,7 @@ func (e *Engine) saveConfig(text []byte, cfg core.Config, rev *string) error {
 	}
 	// When it is only not durable, the file holds the new config: apply it,
 	// as a restart would, and still report the failure.
-	e.configText, e.revision = text, revisionOf(text)
+	e.configText, e.revision = text, config.Revision(text)
 	*rev = e.revision
 	e.log.Info("config replaced", "revision", e.revision)
 	s, eff := e.s.ReplaceConfig(cfg)

@@ -272,7 +272,7 @@ func TestReplaceConfig(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Start()
 		st := status(t, r)
-		if st.Revision != engine.RevisionOf([]byte(enginetest.ConfigText)) {
+		if st.Revision != config.Revision([]byte(enginetest.ConfigText)) {
 			t.Fatalf("revision of defaults = %s", st.Revision)
 		}
 		text := []byte(enginetest.ConfigText + "# mine\n[profiles.balanced.charger]\nepp = \"power\"\nmax_freq = 3000000\n")
@@ -283,7 +283,7 @@ func TestReplaceConfig(t *testing.T) {
 			t.Errorf("invalid: %v", err)
 		}
 		rev, err := r.Engine.ReplaceConfig(ctx, text, st.Revision)
-		if err != nil || rev != engine.RevisionOf(text) {
+		if err != nil || rev != config.Revision(text) {
 			t.Fatalf("ReplaceConfig = %s, %v", rev, err)
 		}
 		_, configs := r.Store.Saved()
@@ -465,7 +465,7 @@ func TestNotDurableConfigIsApplied(t *testing.T) {
 			t.Errorf("SetBatteryAware = %v", err)
 		}
 		st := status(t, r)
-		if file, _ := r.Store.LoadConfig(); st.Config.BatteryAware || st.Revision != engine.RevisionOf(file) {
+		if file, _ := r.Store.LoadConfig(); st.Config.BatteryAware || st.Revision != config.Revision(file) {
 			t.Error("the engine's config is not the file's")
 		}
 	})

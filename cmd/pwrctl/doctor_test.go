@@ -14,6 +14,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/dbusapi"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
 )
@@ -41,7 +42,7 @@ func healthy(t *testing.T) facts {
 			"PowerSourceDetectionReason": dbus.MakeVariant("ok"),
 			"CpuNotManaged":              dbus.MakeVariant(""),
 			"LastError":                  dbus.MakeVariant(""),
-			"ConfigRevision":             dbus.MakeVariant(revision(text)),
+			"ConfigRevision":             dbus.MakeVariant(config.Revision(text)),
 		},
 		configPath: "/etc/pwrd/pwrd.toml",
 		config:     text,
@@ -92,7 +93,7 @@ func TestDiagnose(t *testing.T) {
 			"skip: bus names, charger detection and CPU control not checked: no owner"}},
 		{"pwrd stopped on its config", func(f *facts) {
 			down(f)
-			f.pwrd.status = exitConfig
+			f.pwrd.status = config.ExitInvalid
 			f.config = []byte("version = 1\n")
 		}, []string{"FAIL: pwrd.service stopped on an invalid config", "skip: bus names",
 			"FAIL: /etc/pwrd/pwrd.toml is invalid"}},

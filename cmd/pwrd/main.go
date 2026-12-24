@@ -19,6 +19,7 @@ import (
 
 	"github.com/malinges/pwrd/internal/api"
 	"github.com/malinges/pwrd/internal/bus"
+	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/engine"
 	"github.com/malinges/pwrd/internal/journal"
 	"github.com/malinges/pwrd/internal/mirror"
@@ -48,13 +49,9 @@ func main() {
 	}
 }
 
-// exitConfig is sysexits.h's EX_CONFIG. The unit doesn't restart pwrd on it:
-// a bad config stays bad until someone edits it.
-const exitConfig = 78
-
 func exitCode(err error) int {
 	if errors.Is(err, engine.ErrInvalidConfig) {
-		return exitConfig
+		return config.ExitInvalid
 	}
 	return 1
 }

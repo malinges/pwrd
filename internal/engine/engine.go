@@ -8,8 +8,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -100,7 +98,7 @@ func New(opts Options) (*Engine, error) {
 		stopped:    make(chan struct{}),
 		config:     cfg,
 		configText: opts.ConfigText,
-		revision:   revisionOf(opts.ConfigText),
+		revision:   config.Revision(opts.ConfigText),
 	}, nil
 }
 
@@ -333,9 +331,4 @@ func (e *Engine) succeed() {
 	e.lastErr = nil
 	e.retry = 0
 	e.retryTimer.Stop()
-}
-
-func revisionOf(text []byte) string {
-	sum := sha256.Sum256(text)
-	return hex.EncodeToString(sum[:])
 }
