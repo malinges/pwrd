@@ -35,6 +35,8 @@ commands:
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
+  doctor                     check that the system is set up for pwrd: units,
+                             bus names, charger detection, CPU control, config
   monitor                    print pwrd's state, then each change as it
                              happens, until stopped
   notify                     show a desktop notification when the firmware
@@ -98,6 +100,8 @@ func parseCommand(args []string) (func(client) error, error) {
 		return client.notify, nil
 	case cmd == "monitor" && len(rest) == 0:
 		return client.monitor, nil
+	case cmd == "doctor" && len(rest) == 0:
+		return client.doctor, nil
 	case cmd == "help" && len(rest) == 0:
 		return nil, nil
 	case cmd == "status" && len(rest) == 0:

@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/config"
+	"github.com/malinges/pwrd/internal/dbusapi"
+	"github.com/malinges/pwrd/internal/store"
+)
+
+// level is how a doctor check turned out.
+type level int
+
+const (
+	levelOK level = iota
+	// levelSkip: the check needs a running pwrd.
+	levelSkip
+	levelWarn
+	levelFail
+)
+
+var levelNames = [...]string{"ok", "skip", "warn", "FAIL"}
+
+func (l level) String() string { return levelNames[l] }
+
+type finding struct {
+	level level
+	text  string
+}
+
+// unitState is what systemd reports about a unit.
+type unitState struct {
+	// LoadState, ActiveState and UnitFileState, as systemctl show names them.
+	load, active, fileState string
+	// result and status are the service's Result and ExecMainStatus.
+	result string
+	status int32
+	err    error
+}
+
+// facts is everything doctor judges. gather collects them; diagnose judges
+// them without I/O.
+type facts struct {
+	ppd, pwrd, notify unitState
+	// powerprofilesctl: ppd's command-line client is installed.
+	powerprofilesctl bool
+	// owners maps pwrd's and ppd's bus names to their owners, "" for none.
+	owners    map[string]string
+	ownersErr error
+	// props are pwrd's properties, nil when they can't be read.
+	props    map[string]dbus.Variant
+	propsErr error
+	// config is the content of the config file at configPath, or the
+	// error reading it.
+	configPath string
+	config     []byte
+	configErr  error
+}
+
+const (
+	ppdUnit    = "power-profiles-daemon.service"
+	pwrdUnit   = "pwrd.service"
+	notifyUnit = "pwrd-notify.service"
+)
+
+// diagnose judges the facts, in the order a fix should go: ppd out of the
+// way, pwrd running, then what pwrd reports, then the config.
+func diagnose(f facts) []finding {
+	var out []finding
+	add := func(l level, format string, args ...any) { out = append(out, finding{l, fmt.Sprintf(format, args...)}) }
+
+	switch u := f.ppd; {
+	case u.err != nil:
+		add(levelFail, "%s: can't ask systemd: %v", ppdUnit, u.err)
+	case u.load == "not-found":
+		add(levelFail, "power-profiles-daemon isn't installed: pwrd needs its bus policy to serve ppd's names. Install it, then: sudo systemctl mask %s", ppdUnit)
+	case u.load != "masked":
+		add(levelFail, "%s isn't masked, so a client's call can start it, which stops pwrd: sudo systemctl mask --now %s", ppdUnit, ppdUnit)
+	case u.active != "inactive":
+		add(levelFail, "%s is masked but %s: sudo systemctl stop %s", ppdUnit, u.active, ppdUnit)
+	default:
+		add(levelOK, "%s is masked and stopped", ppdUnit)
+	}
+	if f.powerprofilesctl {
+		add(levelOK, "powerprofilesctl is installed")
+	} else {
+		add(levelWarn, "powerprofilesctl isn't installed: game-performance and other tools call it; it comes with power-profiles-daemon")
+	}
+
+	switch u := f.pwrd; {
+	case u.err != nil:
+		add(levelFail, "%s: can't ask systemd: %v", pwrdUnit, u.err)
+	case u.fileState != "enabled":
+		add(levelFail, "%s is %s, not enabled: sudo systemctl enable --now %s", pwrdUnit, u.fileState, pwrdUnit)
+	default:
+		add(levelOK, "%s is enabled", pwrdUnit)
+	}
+	switch u := f.pwrd; {
+	case u.err != nil:
+	case u.active == "active":
+		add(levelOK, "%s is running", pwrdUnit)
+	case u.status == exitConfig:
+		add(levelFail, "%s stopped on an invalid config; fix it (see below), then: sudo systemctl restart %s", pwrdUnit, pwrdUnit)
+	default:
+		add(levelFail, "%s is %s (result: %s); see journalctl -u pwrd", pwrdUnit, u.active, u.result)
+	}
+
+	switch u := f.notify; {
+	case u.err != nil:
+		add(levelWarn, "%s (user): can't ask systemd: %v", notifyUnit, u.err)
+	case u.fileState != "enabled" || u.active != "active":
+		add(levelWarn, "%s (user) is %s and %s, so refused chargers and degraded detection go unnoticed: systemctl --user enable --now %s", notifyUnit, u.fileState, u.active, notifyUnit)
+	default:
+		add(levelOK, "%s (user) is enabled and running", notifyUnit)
+	}
+
+	if f.props == nil {
+		add(levelSkip, "bus names, charger detection and CPU control not checked: %v", f.propsErr)
+	} else {
+		out = append(out, diagnosePwrd(f)...)
+	}
+
+	switch err := f.configErr; {
+	case err != nil:
+		add(levelFail, "%s can't be read: %v", f.configPath, err)
+	default:
+		if _, err := config.Parse(f.config); err != nil {
+			add(levelFail, "%s is invalid: %v", f.configPath, err)
+		} else if f.props == nil {
+			add(levelOK, "%s is valid", f.configPath)
+		} else if rev, _ := f.props["ConfigRevision"].Value().(string); rev != revision(f.config) {
+			add(levelWarn, "%s was edited since pwrd loaded it, so pwrd runs the old one and refuses config changes: sudo systemctl restart %s", f.configPath, pwrdUnit)
+		} else {
+			add(levelOK, "%s is valid and loaded", f.configPath)
+		}
+	}
+	return out
+}
+
+// diagnosePwrd judges what a running pwrd reports.
+func diagnosePwrd(f facts) []finding {
+	var out []finding
+	add := func(l level, format string, args ...any) { out = append(out, finding{l, fmt.Sprintf(format, args...)}) }
+
+	if f.ownersErr != nil {
+		add(levelFail, "bus names: %v", f.ownersErr)
+	} else {
+		owner := f.owners[api.Name]
+		ok := true
+		for _, name := range []string{dbusapi.UPower, dbusapi.Hadess} {
+			switch o := f.owners[name]; {
+			case o == "":
+				ok = false
+				add(levelFail, "nobody owns %s, so ppd's clients can't reach pwrd; see journalctl -u pwrd", name)
+			case o != owner:
+				ok = false
+				add(levelFail, "%s belongs to %s, not pwrd (%s)", name, o, owner)
+			}
+		}
+		if ok {
+			add(levelOK, "pwrd serves its bus name and power-profiles-daemon's")
+		}
+	}
+
+	s := func(k string) string { v, _ := f.props[k].Value().(string); return v }
+	switch why, bad := degraded(f.props); {
+	case bad:
+		add(levelFail, "charger detection is degraded: %s", why)
+	case s("PowerSourceDetection") == "ec":
+		add(levelOK, "charger detection reads the embedded controller (model and DSDT match, ec_sys loaded)")
+	default:
+		add(levelWarn, "charger detection uses sysfs (%s): this isn't the Legion Pro 5 16ADR10, the one model pwrd reads the embedded controller of and knows the firmware rules of", s("PowerSourceDetectionReason"))
+	}
+	if _, ok := f.props["CpuNotManaged"]; !ok {
+		add(levelSkip, "CPU control not checked: the running pwrd predates the check; restart it after an upgrade: sudo systemctl restart %s", pwrdUnit)
+	} else if why := s("CpuNotManaged"); why != "" {
+		add(levelFail, "CPU settings aren't applied: %s; pwrd needs amd-pstate in active mode (amd_pstate=active on the kernel command line)", why)
+	} else {
+		add(levelOK, "pwrd applies the CPU settings")
+	}
+	if e := s("LastError"); e != "" {
+		add(levelWarn, "pwrd's last apply failed and is being retried: %s", e)
+	}
+	return out
+}
+
+// exitConfig is the status pwrd exits with on an invalid config (EX_CONFIG).
+const exitConfig = 78
+
+// revision is the config's ConfigRevision: the hex SHA-256 of the file.
+func revision(text []byte) string {
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])
+}
+
+// gather collects the facts: units from systemd over D-Bus, names from the
+// bus, properties from pwrd, and the config file. user is the session bus,
+// nil if there is none.
+func (c client) gather(user *dbus.Conn, userErr error, configPath string) facts {
+	f := facts{
+		ppd:        unit(c.conn, ppdUnit),
+		pwrd:       unit(c.conn, pwrdUnit),
+		configPath: configPath,
+	}
+	if user != nil {
+		f.notify = unit(user, notifyUnit)
+	} else {
+		f.notify.err = userErr
+	}
+	_, err := exec.LookPath("powerprofilesctl")
+	f.powerprofilesctl = err == nil
+	f.owners, f.ownersErr = owners(c.conn, api.Name, dbusapi.UPower, dbusapi.Hadess)
+	f.props, f.propsErr = c.props()
+	f.config, f.configErr = os.ReadFile(f.configPath)
+	return f
+}
+
+// unit asks systemd on conn about a unit. LoadUnit reports a unit that
+// doesn't exist as "not-found" rather than failing.
+func unit(conn *dbus.Conn, name string) unitState {
+	var path dbus.ObjectPath
+	sd := conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+	if err := sd.Call("org.freedesktop.systemd1.Manager.LoadUnit", 0, name).Store(&path); err != nil {
+		return unitState{err: err}
+	}
+	obj := conn.Object("org.freedesktop.systemd1", path)
+	var u unitState
+	var errs []error
+	get := func(iface, prop string, into any) {
+		v, err := obj.GetProperty(iface + "." + prop)
+		if err == nil {
+			err = v.Store(into)
+		}
+		errs = append(errs, err)
+	}
+	get("org.freedesktop.systemd1.Unit", "LoadState", &u.load)
+	get("org.freedesktop.systemd1.Unit", "ActiveState", &u.active)
+	get("org.freedesktop.systemd1.Unit", "UnitFileState", &u.fileState)
+	get("org.freedesktop.systemd1.Service", "Result", &u.result)
+	get("org.freedesktop.systemd1.Service", "ExecMainStatus", &u.status)
+	u.err = errors.Join(errs...)
+	return u
+}
+
+// owners returns the owner of each name, "" for a name nobody owns.
+func owners(conn *dbus.Conn, names ...string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, name := range names {
+		var owner string
+		err := conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, name).Store(&owner)
+		var de dbus.Error
+		if errors.As(err, &de) && de.Name == "org.freedesktop.DBus.Error.NameHasNoOwner" {
+			err = nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("owner of %s: %w", name, err)
+		}
+		out[name] = owner
+	}
+	return out, nil
+}
+
+// errProblems: doctor found something to fix.
+var errProblems = errors.New("problems found")
+
+// doctor checks the setup pwrd needs and prints one line per check. It
+// fails if any check does.
+func (c client) doctor() error {
+	user, userErr := dbus.ConnectSessionBus()
+	if userErr == nil {
+		defer user.Close()
+	}
+	failed := 0
+	for _, f := range diagnose(c.gather(user, userErr, store.DefaultConfigPath)) {
+		fmt.Fprintf(c.stdout, "%-4s  %s\n", f.level, f.text)
+		if f.level == levelFail {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%w: %d", errProblems, failed)
+	}
+	return nil
+}

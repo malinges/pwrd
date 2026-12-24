@@ -63,6 +63,7 @@ when they are missing.
     pwrctl config edit
     pwrctl config resolve
     pwrctl monitor
+    pwrctl doctor
 
 The package installs [dist/pwrd.toml](dist/pwrd.toml) as `/etc/pwrd/pwrd.toml`;
 its format is documented in `pwrd.toml(5)` ([docs/man/pwrd.toml.5](docs/man/pwrd.toml.5)).

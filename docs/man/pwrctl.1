@@ -22,6 +22,8 @@ pwrctl \- control the pwrd power control daemon
 .br
 .B pwrctl config edit
 .br
+.B pwrctl doctor
+.br
 .B pwrctl monitor
 .br
 .B pwrctl notify
@@ -98,6 +100,26 @@ configuration meanwhile, nothing is saved and the edit is kept in a
 temporary file. The same happens if the file itself was edited by hand since
 pwrd started: restart pwrd to load that edit first.
 .TP
+.B doctor
+Check that the system is set up for pwrd, and print one line per check with
+.BR ok ,
+.BR warn ,
+.B FAIL
+or
+.B skip
+and the fix: power-profiles-daemon installed, its service masked and stopped,
+and
+.B powerprofilesctl
+present; pwrd.service enabled and running (or why it stopped);
+pwrd-notify.service enabled and running for the user; pwrd serving its own bus
+name and power-profiles-daemon's; charger detection reading the embedded
+controller (model and DSDT match,
+.B ec_sys
+loaded, debugfs readable); the CPU settings applied (amd-pstate in active
+mode); no apply error; and the config file valid and the one pwrd loaded.
+Units are read from systemd over D-Bus, the hardware checks from what pwrd
+reports, since they need root; with pwrd down those are skipped.
+.TP
 .B monitor
 Print pwrd's state, then a timestamped line for each change until stopped:
 the selection and what made it (Fn+Q or another program writing the profile
@@ -134,7 +156,9 @@ user service runs it:
 .B help
 Show a summary of the commands.
 .SH EXIT STATUS
-0 on success, 1 on failure, 2 on a usage error.
+0 on success, 1 on failure (for
+.BR doctor ,
+when a check fails), 2 on a usage error.
 .SH EXAMPLES
 .EX
 pwrctl

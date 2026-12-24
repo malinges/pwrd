@@ -45,23 +45,29 @@ var degradedDetection = map[string]string{
 	"read-error":          "The embedded controller can't be read.",
 }
 
-func detectionDegraded(props map[string]dbus.Variant) (note, bool) {
+// degraded explains why charger detection is degraded, and false if it
+// isn't.
+func degraded(props map[string]dbus.Variant) (string, bool) {
 	if detection, _ := props["PowerSourceDetection"].Value().(string); detection != "fallback" {
-		return note{}, false
+		return "", false
 	}
 	reason, _ := props["PowerSourceDetectionReason"].Value().(string)
 	if reason == "dmi-mismatch" {
-		return note{}, false
+		return "", false
 	}
 	why, ok := degradedDetection[reason]
 	if !ok {
 		why = fmt.Sprintf("Detection fell back to sysfs (%s).", reason)
 	}
-	return note{
-		Summary: "Charger detection degraded",
-		Icon:    "dialog-warning",
-		Body:    why + " pwrd can't tell USB-C alone from USB-C with the slim-tip charger, so its CPU settings may not match the mode the firmware runs.",
-	}, true
+	return why + " " + fallbackCost, true
+}
+
+// fallbackCost is what fallback detection costs on the supported laptop.
+const fallbackCost = "pwrd can't tell USB-C alone from USB-C with the slim-tip charger, so its CPU settings may not match the mode the firmware runs."
+
+func detectionDegraded(props map[string]dbus.Variant) (note, bool) {
+	why, on := degraded(props)
+	return note{Summary: "Charger detection degraded", Icon: "dialog-warning", Body: why}, on
 }
 
 // alertState remembers what each alert last showed, so a notification
