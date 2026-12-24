@@ -199,11 +199,19 @@ func TestCPUNotManagedIsNotAFailure(t *testing.T) {
 		if st := status(t, r); st.LastError != "" || !strings.Contains(st.CPUNotManaged, "passive") {
 			t.Errorf("LastError = %q, CPUNotManaged = %q", st.LastError, st.CPUNotManaged)
 		}
+		// Managed again but failing: the failure is LastError, the reason
+		// not to manage is gone.
+		r.CPU.SetErr(errors.New("write failed"))
+		r.Power.Fire()
+		synctest.Wait()
+		if st := status(t, r); st.CPUNotManaged != "" || !strings.Contains(st.LastError, "write failed") {
+			t.Errorf("LastError = %q, CPUNotManaged = %q once managed", st.LastError, st.CPUNotManaged)
+		}
 		r.CPU.SetErr(nil)
 		r.Power.Fire()
 		synctest.Wait()
-		if st := status(t, r); st.CPUNotManaged != "" {
-			t.Errorf("CPUNotManaged = %q once applied", st.CPUNotManaged)
+		if st := status(t, r); st.CPUNotManaged != "" || st.LastError != "" {
+			t.Errorf("LastError = %q, CPUNotManaged = %q once applied", st.LastError, st.CPUNotManaged)
 		}
 	})
 }

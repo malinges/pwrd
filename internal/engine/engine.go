@@ -262,20 +262,22 @@ func (e *Engine) apply() error {
 	}
 
 	changes, err := e.opts.CPU.Apply(d.CPU)
-	switch {
-	case errors.Is(err, ErrCPUNotManaged):
+	if errors.Is(err, ErrCPUNotManaged) {
 		if e.cpuUnmanaged == nil || e.cpuUnmanaged.Error() != err.Error() {
 			e.log.Warn("CPU settings not applied", "err", err)
 		}
 		e.cpuUnmanaged = err
-	case err != nil:
-		errs = append(errs, fmt.Errorf("apply CPU settings: %w", err))
-	default:
+	} else {
+		// Managed again, whether or not this apply succeeded.
 		if e.cpuUnmanaged != nil {
-			e.log.Info("CPU settings applied again")
+			e.log.Info("CPU settings managed again")
 			e.cpuUnmanaged = nil
 		}
-		e.logCPU(d.CPU, changes)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("apply CPU settings: %w", err))
+		} else {
+			e.logCPU(d.CPU, changes)
+		}
 	}
 
 	if e.memoryDirty {
