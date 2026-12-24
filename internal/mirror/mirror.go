@@ -256,7 +256,13 @@ func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Erro
 	if !available(st, p) {
 		return bus.Errorf(bus.ErrFailed, "Cannot switch to unavailable profile '%s'", name)
 	}
-	caller := core.Caller{Interface: o.iface, Client: bus.Client(ctx, o.m.conn, sender)}
+	// Some clients set the current profile again and again: skip the
+	// caller's lookup then. SetProfileUnlessCurrent still decides, in case
+	// the profile changed since st.
+	if st.Desired.Profile == p {
+		return nil
+	}
+	caller := core.Caller{Interface: o.iface, Client: bus.CallerName(ctx, o.m.conn, sender)}
 	if err := o.m.eng.SetProfileUnlessCurrent(ctx, p, caller); err != nil {
 		return bus.Errorf(bus.ErrFailed, "%v", err)
 	}
