@@ -3,9 +3,14 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
+
+type failing struct{ err error }
+
+func (f failing) Write([]byte) (int, error) { return 0, f.err }
 
 func TestSafeWriter(t *testing.T) {
 	for in, want := range map[string]string{
@@ -22,5 +27,9 @@ func TestSafeWriter(t *testing.T) {
 		if err != nil || n != len(in) || b.String() != want {
 			t.Errorf("%q: wrote %q (%d, %v), want %q", in, b.String(), n, err, want)
 		}
+	}
+	closed := errors.New("closed")
+	if n, err := (safeWriter{failing{closed}}).Write([]byte("x")); n != 0 || !errors.Is(err, closed) {
+		t.Errorf("failing writer: %d, %v", n, err)
 	}
 }

@@ -4,8 +4,9 @@ package main
 
 import (
 	"context"
-	"io"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,18 +107,24 @@ func expectShown(t *testing.T, shown <-chan string, want ...string) {
 }
 
 // A pwrd restart doesn't notify again for a condition that still holds.
+// pwrd not running isn't worth a line; another failed read is.
 func TestAlerterAcrossRestart(t *testing.T) {
 	var shown []string
-	c := client{stderr: io.Discard}
+	var stderr strings.Builder
+	c := client{stderr: &stderr}
 	update := c.alerter(func(n note) error { shown = append(shown, n.Summary); return nil })
 	refused := props(true, "ec", "ok")
 	update(refused, nil)
 	update(nil, errNotRunning)
+	update(nil, errors.New("timeout"))
 	update(refused, nil)
 	update(props(false, "ec", "ok"), nil)
 	update(refused, nil)
 	if want := []string{"Charger refused", "Charger refused"}; !slices.Equal(shown, want) {
 		t.Errorf("shown %v, want %v", shown, want)
+	}
+	if got := stderr.String(); got != "pwrctl: timeout\n" {
+		t.Errorf("stderr %q", got)
 	}
 }
 

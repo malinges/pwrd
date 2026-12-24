@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -156,6 +157,9 @@ func TestGather(t *testing.T) {
 	if f.props == nil || f.configErr != nil {
 		t.Fatalf("props %v (%v), config error %v", f.props, f.propsErr, f.configErr)
 	}
+	if v := f.props["Version"].Value(); f.version != api.Version || v != api.Version {
+		t.Errorf("version %q, pwrd's %v, want %q", f.version, v, api.Version)
+	}
 	got := strings.Join(problems(diagnose(f)), "\n")
 	for _, want := range []string{"nobody owns " + dbusapi.UPower} {
 		if !strings.Contains(got, want) {
@@ -164,5 +168,60 @@ func TestGather(t *testing.T) {
 	}
 	if strings.Contains(got, "pwrd.toml") {
 		t.Errorf("the config pwrd runs reported as a problem:\n%s", got)
+	}
+}
+
+// fakeManager is systemd's manager: it knows one unit.
+type fakeManager struct{}
+
+const fakeUnitPath = dbus.ObjectPath("/org/freedesktop/systemd1/unit/pwrd_2eservice")
+
+func (fakeManager) LoadUnit(name string) (dbus.ObjectPath, *dbus.Error) {
+	if name != pwrdUnit {
+		return "", dbus.MakeFailedError(errors.New("no such unit"))
+	}
+	return fakeUnitPath, nil
+}
+
+// fakeUnit serves a unit's properties, by interface.
+type fakeUnit map[string]map[string]dbus.Variant
+
+func (u fakeUnit) Get(iface, prop string) (dbus.Variant, *dbus.Error) {
+	v, ok := u[iface][prop]
+	if !ok {
+		return dbus.Variant{}, dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", nil)
+	}
+	return v, nil
+}
+
+// unit reads systemd's typed properties over the bus.
+func TestUnit(t *testing.T) {
+	c, _, _ := setup(t, "")
+	props := fakeUnit{
+		"org.freedesktop.systemd1.Unit": {"LoadState": dbus.MakeVariant("loaded"),
+			"ActiveState": dbus.MakeVariant("failed"), "UnitFileState": dbus.MakeVariant("enabled")},
+		"org.freedesktop.systemd1.Service": {"Result": dbus.MakeVariant("exit-code"),
+			"ExecMainStatus": dbus.MakeVariant(int32(config.ExitInvalid))},
+	}
+	if err := c.conn.Export(fakeManager{}, "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.conn.Export(props, fakeUnitPath, "org.freedesktop.DBus.Properties"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.conn.RequestName("org.freedesktop.systemd1", dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	want := unitState{load: "loaded", active: "failed", fileState: "enabled", result: "exit-code", status: config.ExitInvalid}
+	if got := unit(ctx, c.conn, pwrdUnit); got != want {
+		t.Errorf("unit = %+v, want %+v", got, want)
+	}
+	if got := unit(ctx, c.conn, ppdUnit); got.err == nil {
+		t.Errorf("unknown unit: %+v", got)
+	}
+	delete(props["org.freedesktop.systemd1.Service"], "Result")
+	if got := unit(ctx, c.conn, pwrdUnit); got.err == nil || got.active != "failed" {
+		t.Errorf("missing property: %+v", got)
 	}
 }

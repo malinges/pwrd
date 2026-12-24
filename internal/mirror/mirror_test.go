@@ -321,6 +321,9 @@ func TestSetSameProfileKeepsHolds(t *testing.T) {
 	if holds := e.get("ActiveProfileHolds").([]map[string]dbus.Variant); len(holds) != 1 {
 		t.Errorf("holds = %v (C23)", holds)
 	}
+	if c := e.rig.Status().SelectionCause; c.Kind != core.CauseStartup {
+		t.Errorf("SelectionCause = %+v after setting the current profile", c)
+	}
 }
 
 func TestSetReleasesHolds(t *testing.T) {
