@@ -120,6 +120,14 @@ func probe(e *env) []string {
 	state("held from power-saver")
 	call(false, "ReleaseProfile", perf)
 	state("released to power-saver")
+	// ppd 0.30 ignores setting the active profile, so the release goes back to
+	// power-saver. Its development version (96e23f2) selects it instead: when
+	// that is released this step differs, and C23 needs a decision.
+	log("hold performance again: %s", result(call(false, "HoldProfile", "performance", "", "").Store(&perf)))
+	log("set held performance: %s", result(e.set("ActiveProfile", "performance")))
+	state("set held performance")
+	log("release held performance: %s", result(call(false, "ReleaseProfile", perf).Err))
+	state("released held performance")
 
 	log("set BatteryAware to current: %s", result(e.set("BatteryAware", true)))
 	log("set BatteryAware false: %s", result(e.set("BatteryAware", false)))
