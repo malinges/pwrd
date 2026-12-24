@@ -30,7 +30,7 @@ commands:
                              min_freq, max_freq) until the next profile or
                              power source change
   override clear             remove them
-  config [show]              print the config
+  config                     print the config
   config resolve             print the CPU settings of each profile on each
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
@@ -92,7 +92,7 @@ func (c client) run(args []string) error {
 			return err
 		}
 		return c.call("SetOverride", settings).Err
-	case cmd == "config" && (len(rest) == 0 || len(rest) == 1 && rest[0] == "show"):
+	case cmd == "config" && len(rest) == 0:
 		text, _, err := c.getConfig()
 		if err == nil {
 			fmt.Fprint(c.stdout, text)

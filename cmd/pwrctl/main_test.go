@@ -83,7 +83,7 @@ func TestSetAndStatus(t *testing.T) {
 	if err := c.run([]string{"set", "turbo"}); err == nil {
 		t.Error("set turbo succeeded")
 	}
-	for _, args := range [][]string{{"set"}, {"frobnicate"}, {"status", "x"}, {"config", "show", "--resolved"}, {"config", "frob"}, {"help", "x"}} {
+	for _, args := range [][]string{{"set"}, {"frobnicate"}, {"status", "x"}, {"config", "show"}, {"config", "frob"}, {"help", "x"}} {
 		if err := c.run(args); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -115,11 +115,9 @@ func TestConfigEdit(t *testing.T) {
 		t.Errorf("saved %q", configs)
 	}
 	out.Reset()
-	for _, args := range [][]string{{"config"}, {"config", "show"}} {
-		out.Reset()
-		if err := c.run(args); err != nil || !strings.HasPrefix(out.String(), "# mine") {
-			t.Errorf("%v = %q, %v", args, out, err)
-		}
+	out.Reset()
+	if err := c.run([]string{"config"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
+		t.Errorf("config = %q, %v", out, err)
 	}
 	out.Reset()
 	if err := c.run([]string{"config", "resolve"}); err != nil ||
