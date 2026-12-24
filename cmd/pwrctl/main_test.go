@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -49,9 +48,23 @@ func setup(t *testing.T, stdin string) (*client, *enginetest.Rig, *strings.Build
 	}
 	var out strings.Builder
 	conn := bustest.Connect(t, addr)
-	c := &client{conn: conn, obj: conn.Object(api.Name, api.Path),
-		stdin: bufio.NewReader(strings.NewReader(stdin)), stdout: &out, stderr: &out}
-	return c, rig, &out
+	c := newClient(conn, strings.NewReader(stdin), &out, &out)
+	return &c, rig, &out
+}
+
+// A client's text can't drive the terminal.
+func TestStatusIsSafe(t *testing.T) {
+	c, rig, out := setup(t, "")
+	reason := "play\x1b[2J\u202eevil\r"
+	if _, err := rig.Engine.AddHold(context.Background(), core.Hold{Kind: core.HoldPerformance, ApplicationID: "game\a", Reason: reason}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "by game\ufffd (play\ufffd[2J\ufffdevil\ufffd)") {
+		t.Errorf("status:\n%s", out)
+	}
 }
 
 func run(c *client, args []string) error {

@@ -60,8 +60,7 @@ func main() {
 		fail(err)
 	}
 	defer conn.Close()
-	c := client{conn: conn, obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(os.Stdin), stdout: os.Stdout, stderr: os.Stderr}
-	if err := cmd(c); err != nil {
+	if err := cmd(newClient(conn, os.Stdin, os.Stdout, os.Stderr)); err != nil {
 		fail(err)
 	}
 }
@@ -71,7 +70,7 @@ func fail(err error) {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
-	fmt.Fprintln(os.Stderr, "pwrctl:", err)
+	fmt.Fprintln(safeWriter{os.Stderr}, "pwrctl:", err)
 	os.Exit(1)
 }
 
@@ -87,6 +86,13 @@ type client struct {
 	editor func(path string) error
 	// notifier overrides the desktop notification, for tests.
 	notifier func(note) error
+}
+
+// newClient talks to pwrd over conn. What it prints goes through safeWriter,
+// since parts of it come from pwrd's clients.
+func newClient(conn *dbus.Conn, stdin io.Reader, stdout, stderr io.Writer) client {
+	return client{conn: conn, obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(stdin),
+		stdout: safeWriter{stdout}, stderr: safeWriter{stderr}}
 }
 
 // parseCommand returns what to run for args; nil means to print the usage,
