@@ -76,11 +76,28 @@ func (s *Source) Read() (engine.PowerReading, error) {
 	if reason == engine.ReasonOK {
 		r, reason := s.readEC()
 		if reason == engine.ReasonOK {
-			return r, nil
+			return s.refusedByPort(r)
 		}
 		return s.readFallback(reason)
 	}
 	return s.readFallback(reason)
+}
+
+// refusedByPort also counts a charger as refused, on battery, when a USB-C
+// port is online: a port can only be online on battery if a charger is
+// connected but not supplying. The EC sets APTS a moment after the port's
+// uevent, with no event of its own, so without this the refusal would only
+// be seen at the next resync.
+func (s *Source) refusedByPort(r engine.PowerReading) (engine.PowerReading, error) {
+	if r.Source != core.Battery || r.ChargerRefused {
+		return r, nil
+	}
+	online, err := s.usbcOnline()
+	if err != nil {
+		return r, fmt.Errorf("power source: %w", err)
+	}
+	r.ChargerRefused = online
+	return r, nil
 }
 
 // Subscribe calls notify on every power_supply uevent. The EC fields send no
@@ -182,17 +199,9 @@ func (s *Source) readFallback(reason engine.FallbackReason) (engine.PowerReading
 	if err != nil {
 		return r, fmt.Errorf("fallback power source: %w", err)
 	}
-	ports, err := filepath.Glob(s.path(ucsiOnline))
+	usbc, err := s.usbcOnline()
 	if err != nil {
-		return r, err
-	}
-	usbc := false
-	for _, p := range ports {
-		on, err := s.online(p)
-		if err != nil {
-			return r, fmt.Errorf("fallback power source: %w", err)
-		}
-		usbc = usbc || on
+		return r, fmt.Errorf("fallback power source: %w", err)
 	}
 	switch {
 	case !mains:
@@ -204,6 +213,21 @@ func (s *Source) readFallback(reason engine.FallbackReason) (engine.PowerReading
 		r.Source = core.SlimTip
 	}
 	return r, nil
+}
+
+// usbcOnline reports whether any USB-C port has a power source attached.
+func (s *Source) usbcOnline() (bool, error) {
+	ports, err := filepath.Glob(s.path(ucsiOnline))
+	if err != nil {
+		return false, err
+	}
+	for _, p := range ports {
+		on, err := s.online(p)
+		if err != nil || on {
+			return on, err
+		}
+	}
+	return false, nil
 }
 
 func (s *Source) online(path string) (bool, error) {

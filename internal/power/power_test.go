@@ -76,6 +76,32 @@ func TestECFixtures(t *testing.T) {
 	}
 }
 
+// The EC marks a refused charger a moment after the port's uevent, with no
+// event of its own; a USB-C port online on battery already means refused.
+// On a charger, an online port means nothing: the slim tip has priority
+// over a working USB-C charger, which is no refusal.
+func TestECRefusedByPort(t *testing.T) {
+	for _, tt := range []struct {
+		image   string
+		src     core.Source
+		refused bool
+	}{
+		{"battery", core.Battery, true},
+		{"usbc-60w-refused", core.Battery, true},
+		{"usbc-100w", core.USBC, false},
+		{"usbc-and-slim-tip", core.SlimTip, false},
+	} {
+		s, _ := newRoot(t, tt.image, "0", "0", "1", "0")
+		r, err := s.Read()
+		if err != nil {
+			t.Fatalf("%s: %v", tt.image, err)
+		}
+		if r.Source != tt.src || r.ChargerRefused != tt.refused || r.Detection != engine.DetectEC {
+			t.Errorf("%s with a USB-C port online: %+v", tt.image, r)
+		}
+	}
+}
+
 func TestFallback(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
