@@ -257,8 +257,18 @@
   - The `lenovo-wmi-other` PPT attributes (70/75/80) don't follow any of this. They're most likely custom mode's settings, not the live limits.
 - The raw log is in the session scratchpad. Copy it to `testdata/` as uevent golden files when the repo is created.
 
+## Planned: config inheritance
+Replaces the fixed tiers in the config with lookup chains. Agreed, not implemented yet.
+- **Tables:** `[profiles.<profile>]` and `[profiles.default]`, each with optional sub-tables `[profiles.<profile>.<source>]` for the sources `battery`, `usb-c-refused`, `usb-c`, `slim-tip` and the alias `charger`.
+- **Source chains:** `usb-c-refused` → `battery` → (none); `usb-c` → `charger`; `slim-tip` → `charger`. `charger` matches `usb-c` and `slim-tip` only; a refused charger isn't one.
+- **Precedence: the closer source match wins; at the same source level, the specific profile beats `default`.** A cell (profile, source) resolves each key by the first table that sets it, in this order (example for balanced on `usb-c-refused`): `balanced.usb-c-refused`, `default.usb-c-refused`, `balanced.battery`, `default.battery`, `balanced`, `default`, then the built-in defaults. *Why:* a source table states a condition and a profile table a default, so a global rule such as `default.battery` with `boost = false` holds unless a profile says otherwise for that same source.
+- **Partial tables everywhere:** the built-in defaults end every chain, so no table must set all five keys.
+- **Validation runs on every resolved cell,** and an error names the cell and the tables its values came from (a `governor = "performance"` inherited with a child's `epp = "balance_power"`, say). Explicit tables for cells the firmware never runs (`performance.battery`) stay errors; inherited values reaching such cells are harmless.
+- **`pwrctl config show --resolved`** prints the resolved table for every (profile, source) and where each value came from. *Why:* key-level merging across two axes is otherwise hard to trace.
+- **Memory is unchanged:** a refused charger keeps sharing battery's remembered profile. *Why:* the firmware runs it exactly as battery, and separate memories would make plugging a useless charger switch profiles.
+
 ## Open questions
-- None at the moment.
+- **Name of `remember_per_source`:** the memory isn't per source (a refused charger shares battery's), so the name misleads. Candidates are in the chat; to decide.
 
 ## Deferred
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
