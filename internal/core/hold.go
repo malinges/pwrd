@@ -2,8 +2,6 @@
 
 package core
 
-import "fmt"
-
 // HoldKind is a profile that can be held. Following ppd, only power-saving and
 // performance can be.
 type HoldKind uint8
@@ -34,8 +32,4 @@ type Hold struct {
 	// Owner is the holder's identity (its unique bus name). The hold is
 	// released when the owner vanishes.
 	Owner string
-}
-
-func (h Hold) String() string {
-	return fmt.Sprintf("%s by %s (%s, %q)", h.Kind, h.ApplicationID, h.Owner, h.Reason)
 }

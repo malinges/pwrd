@@ -48,24 +48,6 @@ func ParseSource(name string) (Source, error) {
 	return 0, fmt.Errorf("unknown power source %q", name)
 }
 
-// MarshalText implements encoding.TextMarshaler.
-func (s Source) MarshalText() ([]byte, error) {
-	if !s.valid() {
-		return nil, fmt.Errorf("invalid source %d", uint8(s))
-	}
-	return []byte(sourceNames[s]), nil
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (s *Source) UnmarshalText(b []byte) error {
-	v, err := ParseSource(string(b))
-	if err != nil {
-		return err
-	}
-	*s = v
-	return nil
-}
-
 // Allows reports whether the firmware runs p on this source. Only the slim-tip
 // charger allows every mode; everything else allows low-power and balanced.
 func (s Source) Allows(p Profile) bool {

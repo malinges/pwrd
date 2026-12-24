@@ -47,21 +47,3 @@ func ParseProfile(s string) (Profile, error) {
 	}
 	return 0, fmt.Errorf("unknown platform profile %q", s)
 }
-
-// MarshalText implements encoding.TextMarshaler.
-func (p Profile) MarshalText() ([]byte, error) {
-	if !p.valid() {
-		return nil, fmt.Errorf("invalid profile %d", uint8(p))
-	}
-	return []byte(profileNames[p]), nil
-}
-
-// UnmarshalText implements encoding.TextUnmarshaler.
-func (p *Profile) UnmarshalText(b []byte) error {
-	v, err := ParseProfile(string(b))
-	if err != nil {
-		return err
-	}
-	*p = v
-	return nil
-}

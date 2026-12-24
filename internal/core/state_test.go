@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package core
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+func at(sec float64) time.Time { return t0.Add(time.Duration(sec * float64(time.Second))) }
+
+// observe feeds a reading and fails the test on unexpected effects.
+func settle(t *testing.T, s State, obs Observation, start float64) State {
+	t.Helper()
+	s, eff := s.Observe(obs, at(start))
+	if !eff.WakeAt.IsZero() {
+		s, _ = s.Observe(obs, eff.WakeAt)
+	}
+	if s.Source() != obs.Source {
+		t.Fatalf("source %s did not settle", obs.Source)
+	}
+	return s
+}
+
+func TestStartKeepsFirmwareModeWithoutMemory(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Custom, SlimTip})
+	if d := s.Desired(); d.Profile != Custom || d.Running != Custom {
+		t.Errorf("Desired = %+v", d)
+	}
+}
+
+func TestStartAppliesMemory(t *testing.T) {
+	mem, _ := Memory{}.With(TierBattery, LowPower)
+	s := Start(DefaultConfig(), mem, Observation{Balanced, Battery})
+	if got := s.Desired().Profile; got != LowPower {
+		t.Errorf("Desired.Profile = %s, want low-power", got)
+	}
+	cfg := DefaultConfig()
+	cfg.RememberPerSource = false
+	if got := Start(cfg, mem, Observation{Balanced, Battery}).Desired().Profile; got != Balanced {
+		t.Errorf("memory applied with remember_per_source off: %s", got)
+	}
+}
+
+func TestRunningFollowsFirmwareRule(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Custom, SlimTip})
+	s = settle(t, s, Observation{Custom, Battery}, 0)
+	d := s.Desired()
+	if d.Profile != Custom || d.Running != Balanced {
+		t.Errorf("custom on battery: %+v", d)
+	}
+	if d.CPU.EPP != EPPBalancePower {
+		t.Errorf("CPU follows running balanced on battery: EPP %s", d.CPU.EPP)
+	}
+}
+
+func TestDebounce(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s, eff := s.Observe(Observation{Balanced, USBC}, at(0))
+	if want := at(0).Add(SourceDebounce); !eff.WakeAt.Equal(want) {
+		t.Fatalf("WakeAt = %v, want %v", eff.WakeAt, want)
+	}
+	// A flap back cancels the pending change.
+	s, eff = s.Observe(Observation{Balanced, SlimTip}, at(1))
+	if !eff.WakeAt.IsZero() || s.Source() != SlimTip {
+		t.Fatalf("flap: source %s, wake %v", s.Source(), eff.WakeAt)
+	}
+	// A change restarts the clock; it counts after 2 s, not before.
+	s, _ = s.Observe(Observation{Balanced, Battery}, at(2))
+	s, eff = s.Observe(Observation{Balanced, Battery}, at(3.9))
+	if s.Source() != SlimTip || !eff.WakeAt.Equal(at(4)) {
+		t.Fatalf("early: source %s, wake %v", s.Source(), eff.WakeAt)
+	}
+	// A different reading while pending restarts the debounce.
+	s, eff = s.Observe(Observation{Balanced, USBC}, at(3.95))
+	if !eff.WakeAt.Equal(at(3.95).Add(SourceDebounce)) {
+		t.Fatalf("restart: wake %v", eff.WakeAt)
+	}
+	s, _ = s.Observe(Observation{Balanced, USBC}, at(5.95))
+	if s.Source() != USBC {
+		t.Fatalf("source = %s, want usb-c", s.Source())
+	}
+}
+
+func TestRememberPerSource(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Performance, SlimTip})
+	// Unplug: the selection is inherited and not remembered for battery.
+	s = settle(t, s, Observation{Performance, Battery}, 0)
+	if _, ok := s.Memory().Get(TierBattery); ok {
+		t.Fatal("inherited selection remembered")
+	}
+	// Fn+Q on battery: firmware toggles to low-power.
+	s, eff := s.Observe(Observation{LowPower, Battery}, at(10))
+	if !eff.MemoryChanged {
+		t.Fatal("manual change not remembered")
+	}
+	// Replug: no memory for slim-tip yet, so the selection stays.
+	s = settle(t, s, Observation{LowPower, SlimTip}, 20)
+	if got := s.Desired().Profile; got != LowPower {
+		t.Fatalf("replug without memory: %s", got)
+	}
+	// Choose performance on the charger, unplug, replug.
+	s, _, _ = s.SetProfile(Performance)
+	s = s.ProfileWritten(Performance)
+	s = settle(t, s, Observation{Performance, Battery}, 30)
+	if got := s.Desired().Profile; got != LowPower {
+		t.Fatalf("battery memory not applied: %s", got)
+	}
+	s = s.ProfileWritten(LowPower)
+	s = settle(t, s, Observation{LowPower, SlimTip}, 40)
+	if got := s.Desired().Profile; got != Performance {
+		t.Fatalf("slim-tip memory not applied: %s", got)
+	}
+}
+
+func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, Battery})
+	s, eff, _ := s.SetProfile(Performance)
+	if eff.MemoryChanged {
+		t.Error("performance remembered on battery")
+	}
+	s = s.ProfileWritten(Performance)
+	// Choice while a source change is pending.
+	s, _ = s.Observe(Observation{Performance, SlimTip}, at(0))
+	_, eff = s.Observe(Observation{Custom, SlimTip}, at(1))
+	if eff.MemoryChanged {
+		t.Error("choice during source transition remembered")
+	}
+}
+
+func TestHolds(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s, perf, err := s.AddHold(Hold{Kind: HoldPerformance, Owner: ":1.1"})
+	if err != nil || perf == 0 {
+		t.Fatal(err)
+	}
+	if got := s.Desired().Profile; got != Performance {
+		t.Fatalf("hold: %s", got)
+	}
+	s, saver, _ := s.AddHold(Hold{Kind: HoldPowerSaver, Owner: ":1.2"})
+	if got := s.Desired().Profile; got != LowPower {
+		t.Fatalf("power-saver wins: %s", got)
+	}
+	s, eff, err := s.ReleaseHold(saver)
+	if err != nil || len(eff.Released) != 1 || s.Desired().Profile != Performance {
+		t.Fatalf("release power-saver: %v %+v %s", err, eff, s.Desired().Profile)
+	}
+	if _, _, err := s.ReleaseHold(saver); !errors.Is(err, ErrNoHold) {
+		t.Fatalf("double release: %v", err)
+	}
+	s, eff = s.ReleaseOwner(":1.1")
+	if len(eff.Released) != 1 || eff.Released[0].Cookie != perf || s.Desired().Profile != Balanced {
+		t.Fatalf("owner vanished: %+v %s", eff, s.Desired().Profile)
+	}
+}
+
+func TestHoldAvailability(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, USBC})
+	if _, _, err := s.AddHold(Hold{Kind: HoldPerformance}); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("performance hold on USB-C: %v", err)
+	}
+	if _, _, err := s.AddHold(Hold{Kind: HoldPowerSaver}); err != nil {
+		t.Errorf("power-saver hold on USB-C: %v", err)
+	}
+	if _, _, err := s.AddHold(Hold{}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("zero hold: %v", err)
+	}
+}
+
+func TestHoldSurvivesUnplug(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
+	s = s.ProfileWritten(Performance)
+	s = settle(t, s, Observation{Performance, Battery}, 0)
+	d := s.Desired()
+	if d.Profile != Performance || d.Running != Balanced || len(s.Holds()) != 1 {
+		t.Errorf("after unplug: %+v, holds %d", d, len(s.Holds()))
+	}
+}
+
+func TestManualChangeReleasesHolds(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
+	s = s.ProfileWritten(Performance)
+	s, eff := s.Observe(Observation{Custom, SlimTip}, at(0)) // Fn+Q
+	if len(eff.Released) != 1 || len(s.Holds()) != 0 || s.Desired().Profile != Custom {
+		t.Errorf("Fn+Q during hold: %+v", eff)
+	}
+	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
+	_, eff, _ = s.SetProfile(LowPower)
+	if len(eff.Released) != 1 {
+		t.Errorf("SetProfile during hold: %+v", eff)
+	}
+}
+
+func TestOverride(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	off := false
+	s, err := s.SetOverride(CPUPatch{Boost: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := s.Desired(); d.CPU.Boost || !d.OverrideApplied {
+		t.Fatalf("override not applied: %+v", d)
+	}
+	// A hold suspends it, release resumes it.
+	s, c, _ := s.AddHold(Hold{Kind: HoldPerformance})
+	if s.Desired().OverrideApplied {
+		t.Fatal("override applied during hold")
+	}
+	s, _, _ = s.ReleaseHold(c)
+	if !s.Desired().OverrideApplied {
+		t.Fatal("override not resumed")
+	}
+	// A source change clears it.
+	s2 := settle(t, s, Observation{Balanced, USBC}, 0)
+	if !s2.Override().IsEmpty() {
+		t.Error("source change kept override")
+	}
+	// A manual change clears it.
+	s3, _ := s.Observe(Observation{LowPower, SlimTip}, at(0))
+	if !s3.Override().IsEmpty() {
+		t.Error("manual change kept override")
+	}
+	// Invalid overrides are refused.
+	gov := GovernorPerformance
+	if _, err := s.SetOverride(CPUPatch{Governor: &gov}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("performance governor over balance EPP: %v", err)
+	}
+	if _, err := s.SetOverride(CPUPatch{}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty override: %v", err)
+	}
+}
+
+func TestOverrideSetDuringHoldWaits(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s, c, _ := s.AddHold(Hold{Kind: HoldPerformance})
+	s = s.ProfileWritten(Performance)
+	epp := EPPPower // valid on balanced's powersave governor, invalid on performance's
+	s, err := s.SetOverride(CPUPatch{EPP: &epp})
+	if err != nil {
+		t.Fatalf("override validates against the selection: %v", err)
+	}
+	if s.Desired().OverrideApplied {
+		t.Fatal("pending override applied")
+	}
+	s, _, _ = s.ReleaseHold(c)
+	if s.Desired().OverrideApplied {
+		t.Fatal("applied before the selection is written back")
+	}
+	s = s.ProfileWritten(Balanced)
+	if d := s.Desired(); !d.OverrideApplied || d.CPU.EPP != EPPPower {
+		t.Fatalf("after release: %+v", d)
+	}
+}
+
+func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	epp := EPPPower
+	s, _ = s.SetOverride(CPUPatch{EPP: &epp})
+	cfg := DefaultConfig()
+	pc := cfg.Profile(Balanced)
+	pc.Base.Governor, pc.Base.EPP = GovernorPerformance, EPPPerformance
+	all := map[Profile]ProfileCPU{}
+	for _, p := range Profiles {
+		all[p] = cfg.Profile(p)
+	}
+	all[Balanced] = ProfileCPU{Base: pc.Base}
+	cfg, err := NewConfig(true, true, all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, eff := s.ReplaceConfig(cfg)
+	if eff.OverrideDropped == nil || !s.Override().IsEmpty() {
+		t.Errorf("override kept: %+v", eff)
+	}
+}
+
+func TestStateIsAValue(t *testing.T) {
+	s := Start(DefaultConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s1, _, _ := s.AddHold(Hold{Kind: HoldPerformance})
+	s2, _, _ := s1.AddHold(Hold{Kind: HoldPowerSaver})
+	s1.ReleaseAllHolds()
+	if len(s.Holds()) != 0 || len(s1.Holds()) != 1 || len(s2.Holds()) != 2 {
+		t.Errorf("holds aliased: %d %d %d", len(s.Holds()), len(s1.Holds()), len(s2.Holds()))
+	}
+}

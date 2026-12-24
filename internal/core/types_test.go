@@ -20,8 +20,8 @@ func TestProfileText(t *testing.T) {
 			t.Errorf("ParseProfile(%q) succeeded", bad)
 		}
 	}
-	if _, err := Profile(0).MarshalText(); err == nil {
-		t.Error("zero Profile marshalled")
+	if got := Profile(0).String(); got != "Profile(0)" {
+		t.Errorf("zero Profile = %q", got)
 	}
 }
 
@@ -192,5 +192,31 @@ func TestMemory(t *testing.T) {
 	m, err := m.With(TierSlimTip, Custom)
 	if p, ok := m.Get(TierSlimTip); err != nil || !ok || p != Custom {
 		t.Errorf("Get = %v, %v, %v", p, ok, err)
+	}
+}
+
+func TestCPUEnumsText(t *testing.T) {
+	for _, g := range []Governor{Powersave, GovernorPerformance} {
+		if got, err := ParseGovernor(g.String()); err != nil || got != g {
+			t.Errorf("ParseGovernor(%q) = %v, %v", g, got, err)
+		}
+	}
+	for _, e := range []EPP{EPPDefault, EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower} {
+		if got, err := ParseEPP(e.String()); err != nil || got != e {
+			t.Errorf("ParseEPP(%q) = %v, %v", e, got, err)
+		}
+	}
+	for _, m := range []MinFreq{MinLowest, MinLowestNonlinear} {
+		if got, err := ParseMinFreq(m.String()); err != nil || got != m {
+			t.Errorf("ParseMinFreq(%q) = %v, %v", m, got, err)
+		}
+	}
+	for _, bad := range []string{"", "ondemand", "Performance"} {
+		if _, err := ParseGovernor(bad); err == nil {
+			t.Errorf("ParseGovernor(%q) succeeded", bad)
+		}
+	}
+	if got := EPP(0).String(); got != "EPP(0)" {
+		t.Errorf("zero EPP = %q", got)
 	}
 }

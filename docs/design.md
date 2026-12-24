@@ -17,10 +17,11 @@
 
 ## Architecture: functional core, imperative shell
 - **core** is pure.
-  - `Decide(config, observed, holds, override) -> desired`.
-  - `Transition(state, observed, now) -> (state, actions)`.
-  - `Validate(config)`.
+  - `State` is an immutable value built by `Start(config, memory, observation)`. `Observe(observation, now)` and the commands (`SetProfile`, `AddHold`, `ReleaseHold`, `ReleaseOwner`, `SetOverride`, `ReplaceConfig`, ...) each return a new `State` plus `Effects` (released holds to signal, memory to save, a wake-up time for the debounce). `Desired()` gives the profile to write and the CPU settings to apply.
+  - `NewConfig` validates the config; `internal/config` and `internal/statefile` parse the TOML text into core values.
   - Values in, values out, no I/O. *Why:* every rule can be tested exhaustively in milliseconds.
+  - pwrd knows the file's value (`written`): last observed, or last written successfully, which the shell reports with `ProfileWritten`. Any other value observed is a manual change. A failed write leaves `written` alone, so the next reading isn't mistaken for a manual change.
+  - The CPU settings follow the file's current value, not the one about to be written. *Why:* that is what the firmware runs.
 - **ports** are interfaces owned by the engine, and adapters implement them. The engine never sees udev, sysfs or D-Bus types. *Why:* each I/O layer can be swapped for a fake in tests.
   - `Sensor[T]`: `Read`, plus `Subscribe`, which returns only once the watch is live.
   - `CPU`: `Read` and `Apply`.
@@ -91,7 +92,7 @@
 - **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, the CPU lookup always uses the slim-tip entry, whatever the source. This is exactly ppd's semantics: its drivers stop tracking battery when the flag is off. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
 - **Charger rules** are the per-source memory, switched by `remember_per_source` (default true). *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
 - **Charger rules have no default profiles.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
-- **What gets remembered:** the selection made while on a source, and only modes that source allows.
+- **What gets remembered:** the selection made while on a source, and only modes that source allows. A choice made while a source change is still debouncing isn't remembered. *Why:* it belongs to neither source with certainty.
   - Every observed change is manual, because the firmware never writes the file.
   - A selection inherited across an edge doesn't count, for example custom still selected after an unplug.
   - *Why:* this restores performance on replug after you've used quiet on battery, which the firmware alone doesn't do.
@@ -109,6 +110,7 @@
   - Any active hold suspends it without clearing it, and it resumes after release.
   - Setting it during a hold leaves it pending until the hold ends.
   - It is never persisted.
+  - It is validated against the mapping of the manual selection, which it belongs to, so one set during a hold still fits once the hold ends. A config replacement keeps it only if it still validates.
 - **Write order on apply:** governor before EPP, because amd-pstate rejects any EPP other than performance while the governor is performance. Writes are skipped with one log line when amd-pstate isn't in active mode.
 
 ## D-Bus
