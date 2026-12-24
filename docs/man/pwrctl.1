@@ -22,6 +22,8 @@ pwrctl \- control the pwrd power control daemon
 .br
 .B pwrctl config edit
 .br
+.B pwrctl monitor
+.br
 .B pwrctl notify
 .br
 .B pwrctl help
@@ -95,6 +97,18 @@ pwrctl shows why and offers to edit again. If someone else changed the
 configuration meanwhile, nothing is saved and the edit is kept in a
 temporary file. The same happens if the file itself was edited by hand since
 pwrd started: restart pwrd to load that edit first.
+.TP
+.B monitor
+Print pwrd's state, then a timestamped line for each change until stopped:
+the selection and what made it (Fn+Q or another program writing the profile
+file, a D-Bus client by name and PID, the profile remembered for the power
+source), the profile the firmware runs, the power source, charger detection,
+the CPU settings, the override, holds added and released, config changes,
+errors, and pwrd stopping and starting. Changes are read from pwrd's
+properties, so two changes within a few milliseconds may show as one; the
+journal
+.RB ( "journalctl \-u pwrd" )
+has every step.
 .TP
 .B notify
 Run until stopped, showing a desktop notification when one of these starts

@@ -35,6 +35,8 @@ commands:
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
+  monitor                    print pwrd's state, then each change as it
+                             happens, until stopped
   notify                     show a desktop notification when the firmware
                              refuses a charger or charger detection degrades;
                              runs until stopped (for the pwrd-notify user
@@ -94,6 +96,8 @@ func parseCommand(args []string) (func(client) error, error) {
 	switch cmd, rest := args[0], args[1:]; {
 	case cmd == "notify" && len(rest) == 0:
 		return client.notify, nil
+	case cmd == "monitor" && len(rest) == 0:
+		return client.monitor, nil
 	case cmd == "help" && len(rest) == 0:
 		return nil, nil
 	case cmd == "status" && len(rest) == 0:
@@ -196,32 +200,53 @@ func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 	fmt.Fprintf(w, "profile:   %s (selected %s %s)\n", s("PlatformProfile"), s("SelectedProfile"),
 		causeText(s("SelectionCause").(map[string]dbus.Variant)))
 	fmt.Fprintf(w, "available: %s\n", strings.Join(s("AvailableProfiles").([]string), ", "))
-	source := fmt.Sprint(s("PowerSource"))
-	if watts := s("AdapterWatts").(uint32); watts > 0 {
-		source += fmt.Sprintf(", %d W", watts)
-	}
-	if s("ChargerRefused").(bool) {
-		source += ", charger refused as too weak"
-	}
-	detection := fmt.Sprint(s("PowerSourceDetection"))
-	if detection != "ec" {
-		detection += ": " + fmt.Sprint(s("PowerSourceDetectionReason"))
-	}
-	fmt.Fprintf(w, "source:    %s (detected by %s)\n", source, detection)
-	cpu := formatSettings(s("Cpu").(map[string]dbus.Variant))
-	if why := s("CpuNotManaged").(string); why != "" {
-		cpu += " (not applied: " + why + ")"
-	}
-	fmt.Fprintf(w, "cpu:       %s\n", cpu)
+	fmt.Fprintf(w, "source:    %s (detected by %s)\n", sourceText(props), detectionText(props))
+	fmt.Fprintf(w, "cpu:       %s\n", cpuText(props))
 	if o, ok := overrideText(props); ok {
 		fmt.Fprintf(w, "override:  %s\n", o)
 	}
 	for _, h := range s("Holds").([]map[string]dbus.Variant) {
-		fmt.Fprintf(w, "hold:      %v by %v (%v)\n", h["Profile"].Value(), h["ApplicationId"].Value(), h["Reason"].Value())
+		fmt.Fprintf(w, "hold:      %s\n", holdText(h))
 	}
 	if e := s("LastError").(string); e != "" {
 		fmt.Fprintf(w, "error:     %s\n", e)
 	}
+}
+
+// sourceText describes the power source, the adapter's wattage and a
+// refused charger.
+func sourceText(props map[string]dbus.Variant) string {
+	source := fmt.Sprint(props["PowerSource"].Value())
+	if watts := props["AdapterWatts"].Value().(uint32); watts > 0 {
+		source += fmt.Sprintf(", %d W", watts)
+	}
+	if props["ChargerRefused"].Value().(bool) {
+		source += ", charger refused as too weak"
+	}
+	return source
+}
+
+// detectionText says how the power source is detected, and why when it
+// falls back.
+func detectionText(props map[string]dbus.Variant) string {
+	detection := fmt.Sprint(props["PowerSourceDetection"].Value())
+	if detection != "ec" {
+		detection += ": " + fmt.Sprint(props["PowerSourceDetectionReason"].Value())
+	}
+	return detection
+}
+
+// cpuText describes the CPU settings, and why they aren't applied if so.
+func cpuText(props map[string]dbus.Variant) string {
+	cpu := formatSettings(props["Cpu"].Value().(map[string]dbus.Variant))
+	if why := props["CpuNotManaged"].Value().(string); why != "" {
+		cpu += " (not applied: " + why + ")"
+	}
+	return cpu
+}
+
+func holdText(h map[string]dbus.Variant) string {
+	return fmt.Sprintf("%v by %v (%v)", h["Profile"].Value(), h["ApplicationId"].Value(), h["Reason"].Value())
 }
 
 // causeText says what made the selection, from SelectionCause.

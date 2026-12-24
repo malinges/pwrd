@@ -62,6 +62,7 @@ when they are missing.
     pwrctl override epp=balance_power boost=off
     pwrctl config edit
     pwrctl config resolve
+    pwrctl monitor
 
 The package installs [dist/pwrd.toml](dist/pwrd.toml) as `/etc/pwrd/pwrd.toml`;
 its format is documented in `pwrd.toml(5)` ([docs/man/pwrd.toml.5](docs/man/pwrd.toml.5)).

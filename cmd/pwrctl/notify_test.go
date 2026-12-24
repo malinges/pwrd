@@ -79,7 +79,8 @@ func startWatch(t *testing.T, c *client, signals <-chan *dbus.Signal) <-chan str
 	shown := make(chan string, 10)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- c.watch(ctx, signals, func(n note) error { shown <- n.Summary; return nil }) }()
+	update := c.alerter(func(n note) error { shown <- n.Summary; return nil })
+	go func() { done <- c.watch(ctx, signals, update) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
