@@ -39,9 +39,9 @@ func TestStartAppliesMemory(t *testing.T) {
 		t.Errorf("Desired.Profile = %s, want low-power", got)
 	}
 	cfg := DefaultConfig()
-	cfg.RememberPerSource = false
+	cfg.RememberProfile = false
 	if got := Start(cfg, mem, Observation{Balanced, Battery}).Desired().Profile; got != Balanced {
-		t.Errorf("memory applied with remember_per_source off: %s", got)
+		t.Errorf("memory applied with remember_profile off: %s", got)
 	}
 }
 
@@ -85,7 +85,7 @@ func TestDebounce(t *testing.T) {
 	}
 }
 
-func TestRememberPerSource(t *testing.T) {
+func TestRememberProfile(t *testing.T) {
 	s := Start(DefaultConfig(), Memory{}, Observation{Performance, SlimTip})
 	// Unplug: the selection is inherited and not remembered for battery.
 	s = settle(t, s, Observation{Performance, Battery}, 0)

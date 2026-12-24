@@ -33,9 +33,12 @@ When false, CPU settings ignore the power source and always use the slim-tip
 values. The firmware's restriction of modes on battery and USB-C still
 applies.
 .TP
-.BR remember_per_source " (boolean, default true)"
-On a power source change, switch to the profile last chosen manually on that
-source. Each source only remembers profiles it lets the firmware run.
+.BR remember_profile " (boolean, default true)"
+Remember the profile last chosen manually on each power source, and switch
+back to it when that source returns. Battery and a USB-C charger the firmware
+refuses share one memory, since the firmware runs them alike. A source only
+remembers profiles it lets the firmware run; holds by programs are never
+remembered.
 .SH PROFILE TABLES
 One table per platform profile:
 .BR [profiles.low-power] ,

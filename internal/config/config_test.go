@@ -38,7 +38,7 @@ func TestMinimal(t *testing.T) {
 func TestFormatRoundTrip(t *testing.T) {
 	src := `version = 1
 battery_aware = false
-remember_per_source = false
+remember_profile = false
 [profiles.balanced]
 governor = "performance"
 epp = "performance"
@@ -69,7 +69,7 @@ max_freq = "max"
 	if !reflect.DeepEqual(c, again) {
 		t.Errorf("round trip changed the config:\n%s", Format(c))
 	}
-	if c.BatteryAware || c.RememberPerSource {
+	if c.BatteryAware || c.RememberProfile {
 		t.Error("booleans not read")
 	}
 	if got := c.CPU(core.Balanced, core.TierSlimTip).MaxFreq.String(); got != "4500000" {

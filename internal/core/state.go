@@ -103,7 +103,7 @@ var ErrInvalid = errors.New("invalid argument")
 // otherwise the firmware's current mode is kept.
 func Start(cfg Config, mem Memory, obs Observation) State {
 	s := State{config: cfg, memory: mem, selected: obs.Profile, written: obs.Profile, source: obs.Source}
-	if p, ok := mem.Get(obs.Source.Tier()); ok && cfg.RememberPerSource {
+	if p, ok := mem.Get(obs.Source.Tier()); ok && cfg.RememberProfile {
 		s.selected = p
 	}
 	return s
@@ -136,7 +136,7 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 		s.pending = nil
 		s.source = obs.Source
 		s.override = CPUPatch{}
-		if p, ok := s.memory.Get(s.source.Tier()); ok && s.config.RememberPerSource {
+		if p, ok := s.memory.Get(s.source.Tier()); ok && s.config.RememberProfile {
 			s.selected = p
 		}
 	default:
@@ -163,7 +163,7 @@ func (s State) manual(p Profile) (State, Effects) {
 	s, eff.Released = s.releaseAll()
 	// Remember only a choice made on a settled source, and only a mode that
 	// source runs: a choice made mid-transition belongs to neither source.
-	if s.pending == nil && s.config.RememberPerSource && s.source.Allows(p) {
+	if s.pending == nil && s.config.RememberProfile && s.source.Allows(p) {
 		if old, _ := s.memory.Get(s.source.Tier()); old != p {
 			s.memory, _ = s.memory.With(s.source.Tier(), p)
 			eff.MemoryChanged = true

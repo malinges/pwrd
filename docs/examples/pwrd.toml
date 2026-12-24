@@ -11,8 +11,9 @@ version = 1
 # slim-tip values ("powerprofilesctl configure-battery-aware" sets this).
 battery_aware = true
 
-# On a power source change, switch to the profile last chosen on that source.
-remember_per_source = true
+# Remember the profile last chosen on each power source, and switch back to it
+# when that source returns. Battery and a refused USB-C charger share one.
+remember_profile = true
 
 # One table per platform profile, giving the CPU settings applied while the
 # firmware runs it. Every profile table needs all five settings:

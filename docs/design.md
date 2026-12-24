@@ -96,7 +96,7 @@
   Max freq is `max` in every mode.
 - **Frequencies are symbolic in config:** min is `lowest` or `lowest_nonlinear`, max is `max` or a kHz value. They're resolved against sysfs at apply time, *after* boost is written, because `cpuinfo_max_freq` drops to nominal when boost is off. *Why:* writing a max that was read while boost was off would keep the cap at the nominal clock once boost comes back on.
 - **BatteryAware is implemented, not stubbed.** It's stored in config and defaults to true. When it's false, the CPU lookup always uses the slim-tip entry, whatever the source. This is exactly ppd's semantics: its drivers stop tracking battery when the flag is off. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
-- **Charger rules** are the per-source memory, switched by `remember_per_source` (default true). *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
+- **Charger rules** are the per-source memory, switched by `remember_profile` (default true). *Why that name:* the memory isn't strictly per source (a refused charger shares battery's), so the key names what it does, not its granularity. *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
 - **Charger rules have no default profiles.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
 - **What gets remembered:** the selection made while on a source, and only modes that source allows. A choice made while a source change is still debouncing isn't remembered. *Why:* it belongs to neither source with certainty.
   - Every observed change is manual, because the firmware never writes the file.
@@ -154,7 +154,7 @@
 ## Storage
 - **Config:** `/etc/pwrd/pwrd.toml` holds the user's intent: mappings and rules.
   - **TOML**, decoded strictly with `github.com/pelletier/go-toml/v2` (`DisallowUnknownFields`), then parsed into typed values through `core.Validate`.
-  - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_per_source`, then one `[profiles.<profile>]` table per platform profile with all five settings, and optional `[profiles.<profile>.<tier>]` sub-tables overriding some of them. A missing profile table keeps its built-in default. A sub-table for a tier that never runs the profile (performance on battery) is an error. *Why:* the common case stays short, nothing merges implicitly inside a table, and a setting that could never take effect is caught at validation instead of silently ignored.
+  - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_profile`, then one `[profiles.<profile>]` table per platform profile with all five settings, and optional `[profiles.<profile>.<tier>]` sub-tables overriding some of them. A missing profile table keeps its built-in default. A sub-table for a tier that never runs the profile (performance on battery) is an error. *Why:* the common case stays short, nothing merges implicitly inside a table, and a setting that could never take effect is caught at validation instead of silently ignored.
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
   - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`,.
@@ -268,7 +268,7 @@ Replaces the fixed tiers in the config with lookup chains. Agreed, not implement
 - **Memory is unchanged:** a refused charger keeps sharing battery's remembered profile. *Why:* the firmware runs it exactly as battery, and separate memories would make plugging a useless charger switch profiles.
 
 ## Open questions
-- **Name of `remember_per_source`:** the memory isn't per source (a refused charger shares battery's), so the name misleads. Candidates are in the chat; to decide.
+- None at the moment.
 
 ## Deferred
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.

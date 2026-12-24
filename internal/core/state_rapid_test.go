@@ -159,7 +159,7 @@ func (m *machine) ClearOverride(t *rapid.T) { m.s = m.s.ClearOverride() }
 func (m *machine) ReplaceConfig(t *rapid.T) {
 	cfg := DefaultConfig()
 	cfg.BatteryAware = rapid.Bool().Draw(t, "batteryAware")
-	cfg.RememberPerSource = rapid.Bool().Draw(t, "remember")
+	cfg.RememberProfile = rapid.Bool().Draw(t, "remember")
 	m.s, _ = m.s.ReplaceConfig(cfg)
 }
 

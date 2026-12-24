@@ -21,9 +21,9 @@ type Config struct {
 	// tier, as ppd does when battery_aware is off. The firmware's mode
 	// restriction still applies.
 	BatteryAware bool
-	// RememberPerSource: on a source change, write the profile last chosen
+	// RememberProfile: on a source change, write the profile last chosen
 	// on the new source.
-	RememberPerSource bool
+	RememberProfile bool
 
 	profiles [len(Profiles) + 1]ProfileCPU
 }
@@ -31,8 +31,8 @@ type Config struct {
 // NewConfig validates a CPU mapping. Every profile must be present. A tier
 // table is rejected for a profile the tier never runs, since it could never
 // take effect: the firmware runs balanced instead.
-func NewConfig(batteryAware, rememberPerSource bool, profiles map[Profile]ProfileCPU) (Config, error) {
-	c := Config{BatteryAware: batteryAware, RememberPerSource: rememberPerSource}
+func NewConfig(batteryAware, rememberProfile bool, profiles map[Profile]ProfileCPU) (Config, error) {
+	c := Config{BatteryAware: batteryAware, RememberProfile: rememberProfile}
 	var errs []error
 	for _, p := range Profiles {
 		pc, ok := profiles[p]

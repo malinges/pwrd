@@ -19,10 +19,10 @@ import (
 const Version = 1
 
 type file struct {
-	Version           *int                  `toml:"version"`
-	BatteryAware      *bool                 `toml:"battery_aware"`
-	RememberPerSource *bool                 `toml:"remember_per_source"`
-	Profiles          map[string]profileDTO `toml:"profiles"`
+	Version         *int                  `toml:"version"`
+	BatteryAware    *bool                 `toml:"battery_aware"`
+	RememberProfile *bool                 `toml:"remember_profile"`
+	Profiles        map[string]profileDTO `toml:"profiles"`
 }
 
 type profileDTO struct {
@@ -67,12 +67,12 @@ func Parse(text []byte) (core.Config, error) {
 	}
 
 	defaults := core.DefaultConfig()
-	batteryAware, remember := defaults.BatteryAware, defaults.RememberPerSource
+	batteryAware, remember := defaults.BatteryAware, defaults.RememberProfile
 	if f.BatteryAware != nil {
 		batteryAware = *f.BatteryAware
 	}
-	if f.RememberPerSource != nil {
-		remember = *f.RememberPerSource
+	if f.RememberProfile != nil {
+		remember = *f.RememberProfile
 	}
 
 	profiles := make(map[core.Profile]core.ProfileCPU, len(core.Profiles))
@@ -188,7 +188,7 @@ const header = `# pwrd configuration. See pwrd.toml(5).
 func Format(c core.Config) []byte {
 	var b strings.Builder
 	b.WriteString(header)
-	fmt.Fprintf(&b, "\nversion = %d\nbattery_aware = %t\nremember_per_source = %t\n", Version, c.BatteryAware, c.RememberPerSource)
+	fmt.Fprintf(&b, "\nversion = %d\nbattery_aware = %t\nremember_profile = %t\n", Version, c.BatteryAware, c.RememberProfile)
 	for _, p := range core.Profiles {
 		pc := c.Profile(p)
 		fmt.Fprintf(&b, "\n[profiles.%s]\n", p)

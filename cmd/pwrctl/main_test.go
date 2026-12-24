@@ -123,7 +123,7 @@ func TestConfigEditStale(t *testing.T) {
 		if _, err := rig.Engine.ReplaceConfig(context.Background(), []byte("version = 1\n"), st.Revision); err != nil {
 			return err
 		}
-		return os.WriteFile(path, []byte("version = 1\nremember_per_source = false\n"), 0o600)
+		return os.WriteFile(path, []byte("version = 1\nremember_profile = false\n"), 0o600)
 	}
 	err := c.run([]string{"config", "edit"})
 	var de dbus.Error
