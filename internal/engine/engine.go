@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package engine is pwrd's imperative shell around core. One goroutine (Run)
+// owns all state: sensor notifications, timers and API commands are
+// serialized through it, so nothing needs a lock. Adapters plug in through
+// the port interfaces in ports.go.
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/malinges/pwrd/internal/config"
+	"github.com/malinges/pwrd/internal/core"
+)
+
+const (
+	// DefaultResync is the period of the safety re-read and re-apply.
+	DefaultResync = 60 * time.Second
+	retryMin      = time.Second
+)
+
+// Options wires an Engine. Every field except Logger and Resync is required.
+type Options struct {
+	Profile Sensor[core.Profile]
+	Power   Sensor[PowerReading]
+	CPU     CPU
+	Writer  ProfileWriter
+	Store   Store
+
+	// ConfigText is the config file's content, already known to parse
+	// (nil when there is no file: the defaults apply).
+	ConfigText []byte
+	Memory     core.Memory
+
+	Logger *slog.Logger
+	// Resync defaults to DefaultResync.
+	Resync time.Duration
+}
+
+// Engine runs pwrd's control loop. Create it with New, start Run, wait for
+// Ready, then call the command methods from any goroutine.
+type Engine struct {
+	opts  Options
+	log   *slog.Logger
+	cmds  chan command
+	wake  chan struct{}
+	ready chan struct{}
+	feeds []*Feed
+
+	// Owned by the Run goroutine.
+	s            core.State
+	power        PowerReading
+	configText   []byte
+	revision     string
+	memoryDirty  bool
+	lastCPU      core.CPUSettings
+	cpuUnmanaged bool
+	lastErr      error
+	retry        time.Duration
+	retryTimer   *time.Timer
+	debounce     *time.Timer
+	// released collects holds removed since the last publish.
+	released []core.Released
+}
+
+type command func(e *Engine)
+
+// New checks the options and builds an Engine.
+func New(opts Options) (*Engine, error) {
+	if opts.Profile == nil || opts.Power == nil || opts.CPU == nil || opts.Writer == nil || opts.Store == nil {
+		return nil, errors.New("engine: missing port")
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Resync <= 0 {
+		opts.Resync = DefaultResync
+	}
+	return &Engine{
+		opts:  opts,
+		log:   opts.Logger,
+		cmds:  make(chan command),
+		wake:  make(chan struct{}, 1),
+		ready: make(chan struct{}),
+	}, nil
+}
+
+// Feed returns a new status feed. Call it before Run.
+func (e *Engine) Feed() *Feed {
+	f := newFeed()
+	e.feeds = append(e.feeds, f)
+	return f
+}
+
+// Ready is closed once the first reconcile has run and commands are served.
+func (e *Engine) Ready() <-chan struct{} { return e.ready }
+
+// notify is the sensors' callback: a non-blocking send on a capacity-1
+// channel, so a burst coalesces into one reconcile.
+func (e *Engine) notify() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run subscribes every sensor, then reads and applies, then serves events
+// and commands until ctx is done. It returns an error only if startup fails.
+func (e *Engine) Run(ctx context.Context) error {
+	text := e.opts.ConfigText
+	if text == nil {
+		text = config.Format(core.DefaultConfig())
+	}
+	cfg, err := config.Parse(text)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	e.configText, e.revision = text, revisionOf(text)
+
+	// Subscribe before the first read, so a change during startup is seen.
+	if err := e.opts.Profile.Subscribe(ctx, e.notify); err != nil {
+		return fmt.Errorf("watch platform profile: %w", err)
+	}
+	if err := e.opts.Power.Subscribe(ctx, e.notify); err != nil {
+		return fmt.Errorf("watch power source: %w", err)
+	}
+
+	e.retryTimer = stoppedTimer()
+	e.debounce = stoppedTimer()
+	resync := time.NewTicker(e.opts.Resync)
+	defer resync.Stop()
+
+	// The first reading must succeed before there is a state to serve.
+	for {
+		obs, err := e.read()
+		if err == nil {
+			e.s = core.Start(cfg, e.opts.Memory, obs)
+			e.log.Info("started", "profile", obs.Profile, "source", obs.Source,
+				"detection", e.power.Detection, "detection_reason", e.power.Reason,
+				"selected", e.s.Selected())
+			break
+		}
+		e.fail(err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-e.retryTimer.C:
+		case <-e.wake:
+		}
+	}
+	e.apply()
+	close(e.ready)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case cmd := <-e.cmds:
+			cmd(e)
+		case <-e.wake:
+			e.reconcile()
+		case <-e.debounce.C:
+			e.reconcile()
+		case <-e.retryTimer.C:
+			e.reconcile()
+		case <-resync.C:
+			e.reconcile()
+		}
+	}
+}
+
+func stoppedTimer() *time.Timer {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
+}
+
+func (e *Engine) read() (core.Observation, error) {
+	p, err := e.opts.Profile.Read()
+	if err != nil {
+		return core.Observation{}, fmt.Errorf("read platform profile: %w", err)
+	}
+	pw, err := e.opts.Power.Read()
+	if err != nil {
+		return core.Observation{}, fmt.Errorf("read power source: %w", err)
+	}
+	if pw.Detection != e.power.Detection || pw.Reason != e.power.Reason {
+		if pw.Detection == DetectFallback {
+			e.log.Warn("power source detection falls back to sysfs", "reason", pw.Reason)
+		} else if e.power.Detection != 0 {
+			e.log.Info("power source detection uses the EC again")
+		}
+	}
+	e.power = pw
+	return core.Observation{Profile: p, Source: pw.Source}, nil
+}
+
+// reconcile reads every input, folds it into the state and applies.
+func (e *Engine) reconcile() {
+	obs, err := e.read()
+	if err != nil {
+		e.fail(err)
+		e.publish()
+		return
+	}
+	before := e.s
+	var eff core.Effects
+	e.s, eff = e.s.Observe(obs, time.Now())
+	if obs.Profile != before.Written() {
+		e.log.Info("manual profile change", "profile", obs.Profile, "released_holds", len(eff.Released))
+	}
+	if e.s.Source() != before.Source() {
+		e.log.Info("power source changed", "from", before.Source(), "to", e.s.Source(),
+			"selected", e.s.Selected(), "adapter_watts", e.power.AdapterWatts)
+	}
+	if !eff.WakeAt.IsZero() {
+		e.debounce.Reset(time.Until(eff.WakeAt))
+	}
+	e.effects(eff)
+	e.apply()
+}
+
+func (e *Engine) effects(eff core.Effects) {
+	if eff.MemoryChanged {
+		e.memoryDirty = true
+	}
+	if eff.OverrideDropped != nil {
+		e.log.Warn("override dropped: it no longer fits the config", "err", eff.OverrideDropped)
+	}
+	for _, r := range eff.Released {
+		e.log.Info("hold released", "cookie", r.Cookie, "profile", r.Hold.Kind, "application", r.Hold.ApplicationID)
+	}
+	e.released = append(e.released, eff.Released...)
+}
+
+// apply makes the hardware and the state file match the state, then
+// publishes the status. Failures are retried with backoff; everything is
+// level-triggered, so a retry redoes whatever is still missing.
+func (e *Engine) apply() error {
+	var errs []error
+	d := e.s.Desired()
+	if d.Profile != e.s.Written() {
+		if err := e.opts.Writer.Write(d.Profile); err != nil {
+			errs = append(errs, fmt.Errorf("write platform profile %s: %w", d.Profile, err))
+		} else {
+			e.log.Info("platform profile written", "profile", d.Profile, "from", e.s.Written())
+			e.s = e.s.ProfileWritten(d.Profile)
+			d = e.s.Desired()
+		}
+	}
+
+	changes, err := e.opts.CPU.Apply(d.CPU)
+	switch {
+	case errors.Is(err, ErrCPUNotManaged):
+		if !e.cpuUnmanaged {
+			e.log.Warn("CPU settings not applied", "err", err)
+			e.cpuUnmanaged = true
+		}
+	case err != nil:
+		errs = append(errs, fmt.Errorf("apply CPU settings: %w", err))
+	default:
+		if e.cpuUnmanaged {
+			e.log.Info("CPU settings applied again")
+			e.cpuUnmanaged = false
+		}
+		e.logCPU(d.CPU, changes)
+	}
+
+	if e.memoryDirty {
+		if err := e.opts.Store.SaveMemory(e.s.Memory()); err != nil {
+			errs = append(errs, fmt.Errorf("save state: %w", err))
+		} else {
+			e.memoryDirty = false
+		}
+	}
+
+	err = errors.Join(errs...)
+	if err != nil {
+		e.fail(err)
+	} else {
+		e.succeed()
+	}
+	e.publish()
+	return err
+}
+
+func (e *Engine) logCPU(want core.CPUSettings, changes []CPUChange) {
+	if len(changes) == 0 {
+		e.lastCPU = want
+		return
+	}
+	level, msg := slog.LevelInfo, "CPU settings applied"
+	if want == e.lastCPU {
+		// Nothing pwrd decided changed, so someone else wrote these.
+		level, msg = slog.LevelWarn, "CPU settings drifted, corrected"
+	}
+	e.lastCPU = want
+	e.log.Log(context.Background(), level, msg, "settings", fmt.Sprintf("%+v", want), "changes", len(changes),
+		"first", changes[0].Path, "from", changes[0].From, "to", changes[0].To)
+}
+
+func (e *Engine) fail(err error) {
+	if e.lastErr == nil || e.lastErr.Error() != err.Error() {
+		e.log.Error("reconcile failed, will retry", "err", err)
+	}
+	e.lastErr = err
+	if e.retry == 0 {
+		e.retry = retryMin
+	} else {
+		e.retry = min(2*e.retry, e.opts.Resync)
+	}
+	e.retryTimer.Reset(e.retry)
+}
+
+func (e *Engine) succeed() {
+	if e.lastErr != nil {
+		e.log.Info("reconcile succeeded again")
+	}
+	e.lastErr = nil
+	e.retry = 0
+	e.retryTimer.Stop()
+}
+
+func revisionOf(text []byte) string {
+	sum := sha256.Sum256(text)
+	return hex.EncodeToString(sum[:])
+}

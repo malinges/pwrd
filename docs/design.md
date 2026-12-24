@@ -30,6 +30,10 @@
   - Sensor signals arrive on capacity-1 channels with non-blocking sends. *Why:* a burst coalesces into one reconcile, which gives level-triggered behaviour with a free debounce.
   - API commands come in on their own channel, each carrying a reply channel. *Why:* commands must never be dropped.
   - Startup: subscribe every sensor, then do the first reconcile. *Why:* a change during startup can't be missed.
+  - Commands are served only after the first reading succeeded; until then callers wait (bounded by their context).
+  - A failed reconcile (read, write, CPU apply, state save) is retried with exponential backoff from 1 s up to the resync period, and reported in `LastError`. A command whose state change was accepted but couldn't be applied returns `ErrNotApplied`; the change stays and is retried with everything else. *Why:* the state is the intent; the hardware converges to it.
+  - Status leaves the engine through one `Feed` per API consumer: the latest snapshot replaces the previous one and a capacity-1 channel signals it, while released holds accumulate until taken. *Why:* a slow D-Bus connection can never block the control loop, and no `ProfileReleased` signal is lost.
+  - Changes the CPU adapter makes while pwrd's desired settings are unchanged are logged as drift (someone else wrote sysfs).
 - **adapters**:
   - `sysfs` (the profile sensor via inotify, the CPU writer, the profile writer; the root path is configurable),
   - `uevent` (netlink),
