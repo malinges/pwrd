@@ -166,6 +166,13 @@ func (e *Engine) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case cmd := <-e.cmds:
+			// Read a change already signalled first: cmd may write the
+			// profile, and would overwrite an Fn+Q press unseen.
+			select {
+			case <-e.wake:
+				e.reconcile()
+			default:
+			}
 			cmd(e)
 		case <-e.wake:
 			e.reconcile()

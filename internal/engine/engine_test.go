@@ -119,6 +119,25 @@ func TestBurstCoalesces(t *testing.T) {
 	})
 }
 
+// An Fn+Q press and a hold that wait together: the press is seen before the
+// hold writes its profile.
+func TestCommandKeepsPendingManualChange(t *testing.T) {
+	for range 20 { // select picks at random among what is ready
+		synctest.Test(t, func(t *testing.T) {
+			r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+			r.Start()
+			r.Engine.WhileBusy(func() {
+				r.Profile.Set(core.LowPower) // Fn+Q
+				go r.Engine.AddHold(ctx, core.Hold{Kind: core.HoldPerformance})
+				time.Sleep(time.Millisecond) // until the hold waits too
+			})
+			if st := status(t, r); st.Selected != core.LowPower || len(st.Holds) != 1 {
+				t.Fatalf("selected %s with %d holds, want low-power with 1", st.Selected, len(st.Holds))
+			}
+		})
+	}
+}
+
 func TestRetryAfterWriteFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
