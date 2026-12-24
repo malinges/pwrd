@@ -2,9 +2,12 @@
 post_install() {
 	cat <<'MSG'
 pwrd is installed but not enabled. It replaces power-profiles-daemon, which
-must stay installed but masked:
-  systemctl disable --now power-profiles-daemon.service
+must stay installed but masked: otherwise D-Bus restarts it on demand and its
+Conflicts= with pwrd cancels pwrd's start.
   systemctl mask power-profiles-daemon.service
+  systemctl stop power-profiles-daemon.service
   systemctl enable --now pwrd.service
+To try pwrd until the next reboot only, use "mask --runtime" and
+"start" instead.
 MSG
 }
