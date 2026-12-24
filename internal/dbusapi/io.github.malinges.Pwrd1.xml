@@ -72,7 +72,8 @@
     <property type="s" name="PowerSourceDetection" access="read"/>
     <!-- "ok", "module-not-loaded", "debugfs-unavailable", "lockdown", "dmi-mismatch", "dsdt-changed" or "read-error". -->
     <property type="s" name="PowerSourceDetectionReason" access="read"/>
-    <!-- The adapter's rated wattage from the EC; 0 on battery, when refused, or in fallback detection. -->
+    <!-- The adapter's rated wattage from the EC; 0 on battery, when refused, or in fallback detection.
+         It changes together with PowerSource, once debounced. -->
     <property type="u" name="AdapterWatts" access="read"/>
     <!-- The firmware's dGPU power-limit level (EC DGDF); 0 in fallback detection. -->
     <property type="u" name="GpuPowerLevel" access="read"/>

@@ -560,6 +560,28 @@ func TestRigConfigIsShipped(t *testing.T) {
 	}
 }
 
+// The wattage changes with the source it belongs to, not before.
+func TestWattsFollowSource(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		slimTip, battery := ec(core.SlimTip), ec(core.Battery)
+		slimTip.AdapterWatts = 245
+		r.Power.Set(slimTip)
+		if st := status(t, r); st.Power != slimTip {
+			t.Errorf("same source: %+v", st.Power)
+		}
+		r.Power.Set(battery)
+		if st := status(t, r); st.Source != core.SlimTip || st.Power != slimTip {
+			t.Errorf("during the debounce: %s, %+v", st.Source, st.Power)
+		}
+		time.Sleep(core.SourceDebounce)
+		if st := status(t, r); st.Source != core.Battery || st.Power != battery {
+			t.Errorf("after the debounce: %s, %+v", st.Source, st.Power)
+		}
+	})
+}
+
 // A refused charger reaches the status once debounced, and changes nothing
 // else: the firmware runs on battery either way.
 func TestChargerRefused(t *testing.T) {

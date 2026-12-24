@@ -55,7 +55,9 @@ type Engine struct {
 	config core.Config
 
 	// Owned by the Run goroutine.
-	s           core.State
+	s core.State
+	// power is the last reading that matches s's debounced source, so what
+	// it says beyond the source belongs to it.
 	power       PowerReading
 	configText  []byte
 	revision    string
@@ -142,9 +144,10 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	// The first reading must succeed before there is a state to serve.
 	for {
-		obs, err := e.read()
+		obs, pw, err := e.read()
 		if err == nil {
 			e.s = core.Start(e.config, e.opts.Memory, obs)
+			e.settle(pw)
 			e.log.Info("started", "profile", obs.Profile, "source", obs.Source,
 				"detection", e.power.Detection, "detection_reason", e.power.Reason,
 				"selected", e.s.Selected())
@@ -192,14 +195,23 @@ func stoppedTimer() *time.Timer {
 	return t
 }
 
-func (e *Engine) read() (core.Observation, error) {
+func (e *Engine) read() (core.Observation, PowerReading, error) {
 	p, err := e.opts.Profile.Read()
 	if err != nil {
-		return core.Observation{}, fmt.Errorf("read platform profile: %w", err)
+		return core.Observation{}, PowerReading{}, fmt.Errorf("read platform profile: %w", err)
 	}
 	pw, err := e.opts.Power.Read()
 	if err != nil {
-		return core.Observation{}, fmt.Errorf("read power source: %w", err)
+		return core.Observation{}, PowerReading{}, fmt.Errorf("read power source: %w", err)
+	}
+	return core.Observation{Profile: p, Source: pw.Source, ChargerRefused: pw.ChargerRefused}, pw, nil
+}
+
+// settle keeps pw as the reading to report, unless its source is still
+// waiting out the debounce.
+func (e *Engine) settle(pw PowerReading) {
+	if pw.Source != e.s.Source() || pw.ChargerRefused != e.s.ChargerRefused() {
+		return
 	}
 	if pw.Detection != e.power.Detection || pw.Reason != e.power.Reason {
 		if pw.Detection == DetectFallback {
@@ -209,12 +221,11 @@ func (e *Engine) read() (core.Observation, error) {
 		}
 	}
 	e.power = pw
-	return core.Observation{Profile: p, Source: pw.Source, ChargerRefused: pw.ChargerRefused}, nil
 }
 
 // reconcile reads every input, folds it into the state and applies.
 func (e *Engine) reconcile() {
-	obs, err := e.read()
+	obs, pw, err := e.read()
 	if err != nil {
 		e.fail(err)
 		e.publish()
@@ -223,6 +234,7 @@ func (e *Engine) reconcile() {
 	before := e.s
 	var eff core.Effects
 	e.s, eff = e.s.Observe(obs, time.Now())
+	e.settle(pw)
 	if obs.Profile != before.Written() {
 		e.log.Info("manual profile change", "profile", obs.Profile, "released_holds", len(eff.Released))
 	}

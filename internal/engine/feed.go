@@ -18,11 +18,12 @@ type Status struct {
 	Source         core.Source
 	// ChargerRefused is debounced, like Source.
 	ChargerRefused bool
-	Power          PowerReading
-	Available      []core.Profile
-	Override       core.CPUPatch
-	Holds          []core.Released
-	Config         core.Config
+	// Power is the reading Source comes from.
+	Power     PowerReading
+	Available []core.Profile
+	Override  core.CPUPatch
+	Holds     []core.Released
+	Config    core.Config
 	// ConfigText is the config as saved; Revision is its hex SHA-256.
 	ConfigText []byte
 	Revision   string
