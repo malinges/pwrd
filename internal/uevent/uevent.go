@@ -76,31 +76,30 @@ func Subscribe(ctx context.Context, log *slog.Logger, subsystem string, notify f
 		<-ctx.Done()
 		f.Close()
 	}()
-	go func() {
-		buf := make([]byte, 16<<10)
-		for {
-			n, err := recv(rc, buf)
-			switch {
-			case errors.Is(err, unix.ENOBUFS):
-				log.Warn("uevents dropped by the kernel; reading the state again")
-				notify()
-				continue
-			case ctx.Err() != nil:
-				return // closed because the watch was cancelled
-			case err != nil:
-				log.Error("uevent socket failed; relying on the periodic resync", "err", err)
-				return
-			}
-			ev, err := Parse(buf[:n])
-			if err != nil {
-				continue
-			}
-			if ev.Subsystem == subsystem {
-				notify()
-			}
-		}
-	}()
+	go listen(ctx, log, subsystem, func(buf []byte) (int, error) { return recv(rc, buf) }, notify)
 	return nil
+}
+
+func listen(ctx context.Context, log *slog.Logger, subsystem string, recv func([]byte) (int, error), notify func()) {
+	buf := make([]byte, 16<<10)
+	for {
+		n, err := recv(buf)
+		switch {
+		case errors.Is(err, unix.ENOBUFS):
+			log.Warn("uevents dropped by the kernel; reading the state again")
+			notify()
+			continue
+		case ctx.Err() != nil:
+			return // closed because the watch was cancelled
+		case err != nil:
+			log.Error("uevent socket failed; relying on the periodic resync", "err", err)
+			notify()
+			return
+		}
+		if ev, err := Parse(buf[:n]); err == nil && ev.Subsystem == subsystem {
+			notify()
+		}
+	}
 }
 
 // recv reads one datagram through the runtime poller, so Close interrupts it.

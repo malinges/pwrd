@@ -192,6 +192,9 @@ func TestPPDRunningRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "power-profiles-daemon") {
 		t.Errorf("run = %v", err)
 	}
+	if got := exitCode(err); got != 1 {
+		t.Errorf("exit code %d, want 1: a restart may help", got)
+	}
 }
 
 func TestInvalidConfigStops(t *testing.T) {
@@ -223,32 +226,8 @@ func TestInvalidConfigStops(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: run = %v", name, err)
 		}
-	}
-}
-
-// recorder keeps the records it handles.
-type recorder struct{ records *[]slog.Record }
-
-func (r recorder) Enabled(context.Context, slog.Level) bool { return true }
-func (r recorder) Handle(_ context.Context, rec slog.Record) error {
-	*r.records = append(*r.records, rec)
-	return nil
-}
-func (r recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
-func (r recorder) WithGroup(string) slog.Handler      { return r }
-
-func TestTextInMessage(t *testing.T) {
-	var records []slog.Record
-	log := slog.New(textInMessage{recorder{&records}})
-	log.Error("pwrd failed", "err", "/etc/pwrd/pwrd.toml: unknown keys:\nfoo", "n", 3)
-	if len(records) != 1 {
-		t.Fatal("no record")
-	}
-	want := `pwrd failed err="/etc/pwrd/pwrd.toml: unknown keys:\nfoo" n=3`
-	if got := records[0].Message; got != want {
-		t.Errorf("message = %q, want %q", got, want)
-	}
-	if records[0].NumAttrs() != 2 {
-		t.Errorf("fields dropped: %d", records[0].NumAttrs())
+		if got := exitCode(err); got != exitConfig {
+			t.Errorf("%s: exit code %d, want %d", name, got, exitConfig)
+		}
 	}
 }

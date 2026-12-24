@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,18 +53,26 @@ func setup(t *testing.T, stdin string) (*client, *enginetest.Rig, *strings.Build
 	return c, rig, &out
 }
 
+func run(c *client, args []string) error {
+	cmd, err := parseCommand(args)
+	if err != nil {
+		return err
+	}
+	return cmd(*c)
+}
+
 func TestSetAndStatus(t *testing.T) {
 	c, rig, out := setup(t, "")
-	if err := c.run([]string{"set", "custom"}); err != nil {
+	if err := run(c, []string{"set", "custom"}); err != nil {
 		t.Fatal(err)
 	}
 	if rig.Profile.Get() != core.Custom {
 		t.Errorf("profile = %s", rig.Profile.Get())
 	}
-	if err := c.run([]string{"override", "boost=off", "epp=performance"}); err != nil {
+	if err := run(c, []string{"override", "boost=off", "epp=performance"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.run([]string{"status"}); err != nil {
+	if err := run(c, []string{"status"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"profile:   custom (selected custom)", "source:    slim-tip (detected by ec)",
@@ -74,29 +83,28 @@ func TestSetAndStatus(t *testing.T) {
 	}
 	status := out.String()
 	out.Reset()
-	if err := c.run(nil); err != nil || out.String() != status {
+	if err := run(c, nil); err != nil || out.String() != status {
 		t.Errorf("pwrctl with no command = %q, %v; want the status", out, err)
 	}
 	out.Reset()
-	if err := c.run([]string{"override"}); err != nil || out.String() != "epp=performance boost=false (active)\n" {
+	if err := run(c, []string{"override"}); err != nil || out.String() != "epp=performance boost=false (active)\n" {
 		t.Errorf("override = %q, %v", out, err)
 	}
-	if err := c.run([]string{"override", "clear"}); err != nil {
+	if err := run(c, []string{"override", "clear"}); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if err := c.run([]string{"override"}); err != nil || out.String() != "none\n" {
+	if err := run(c, []string{"override"}); err != nil || out.String() != "none\n" {
 		t.Errorf("override after clear = %q, %v", out, err)
 	}
-	out.Reset()
-	if err := c.run([]string{"help"}); err != nil || out.String() != usage {
-		t.Errorf("help = %q, %v", out, err)
+	if cmd, err := parseCommand([]string{"help"}); cmd != nil || err != nil {
+		t.Errorf("help: %v", err)
 	}
-	if err := c.run([]string{"set", "turbo"}); err == nil {
+	if err := run(c, []string{"set", "turbo"}); err == nil {
 		t.Error("set turbo succeeded")
 	}
 	for _, args := range [][]string{{"set"}, {"frobnicate"}, {"status", "x"}, {"config", "show"}, {"config", "frob"}, {"help", "x"}} {
-		if err := c.run(args); !errors.Is(err, errUsage) {
+		if _, err := parseCommand(args); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
@@ -117,7 +125,7 @@ func TestConfigEdit(t *testing.T) {
 		edits = edits[1:]
 		return os.WriteFile(path, []byte(next), 0o600)
 	}
-	if err := c.run([]string{"config", "edit"}); err != nil {
+	if err := run(c, []string{"config", "edit"}); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if !strings.Contains(out.String(), "bogus") || !strings.Contains(out.String(), "Edit again?") {
@@ -128,12 +136,11 @@ func TestConfigEdit(t *testing.T) {
 		t.Errorf("saved %q", configs)
 	}
 	out.Reset()
-	out.Reset()
-	if err := c.run([]string{"config"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
+	if err := run(c, []string{"config"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
 		t.Errorf("config = %q, %v", out, err)
 	}
 	out.Reset()
-	if err := c.run([]string{"config", "resolve"}); err != nil ||
+	if err := run(c, []string{"config", "resolve"}); err != nil ||
 		!strings.Contains(out.String(), "battery_aware is off") || !strings.Contains(out.String(), "[balanced]\ngovernor") {
 		t.Errorf("config resolve = %q, %v", out, err)
 	}
@@ -142,7 +149,7 @@ func TestConfigEdit(t *testing.T) {
 func TestConfigEditDeclined(t *testing.T) {
 	c, rig, _ := setup(t, "n\n")
 	c.editor = func(path string) error { return os.WriteFile(path, []byte("version = 9\n"), 0o600) }
-	err := c.run([]string{"config", "edit"})
+	err := run(c, []string{"config", "edit"})
 	if err == nil || !strings.Contains(err.Error(), "your edit is in") {
 		t.Errorf("err = %v", err)
 	}
@@ -161,17 +168,52 @@ func TestConfigEditStale(t *testing.T) {
 		}
 		return os.WriteFile(path, []byte(strings.Replace(enginetest.ConfigText, "remember_profile = true", "remember_profile = false", 1)), 0o600)
 	}
-	err := c.run([]string{"config", "edit"})
+	err := run(c, []string{"config", "edit"})
 	var de dbus.Error
 	if !errors.As(err, &de) || de.Name != api.ErrStaleRevision {
 		t.Errorf("err = %v", err)
 	}
 }
 
+// A config that was saved but not applied yet is not a lost edit.
+func TestConfigEditNotApplied(t *testing.T) {
+	c, rig, _ := setup(t, "")
+	var edited string
+	c.editor = func(path string) error {
+		edited = path
+		return os.WriteFile(path, []byte("# mine\n"+enginetest.ConfigText), 0o600)
+	}
+	rig.CPU.SetErr(errors.New("EIO"))
+	err := run(c, []string{"config", "edit"})
+	if err == nil || !strings.Contains(err.Error(), "config saved") || strings.Contains(err.Error(), "your edit is in") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(edited); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("temporary file kept: %v", err)
+	}
+}
+
+// The editor variable may carry arguments, and $VISUAL comes first.
+func TestEditorVariables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a file")
+	t.Setenv("EDITOR", "false")
+	t.Setenv("VISUAL", "sh -c 'echo edited > \"$1\"' sh")
+	if err := (client{}).edit(path); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "edited\n" {
+		t.Errorf("file = %q", b)
+	}
+	t.Setenv("VISUAL", "")
+	if err := (client{}).edit(path); err == nil {
+		t.Error("$EDITOR not used")
+	}
+}
+
 func TestConfigEditUnchanged(t *testing.T) {
 	c, rig, out := setup(t, "")
 	c.editor = func(string) error { return nil }
-	if err := c.run([]string{"config", "edit"}); err != nil || !strings.Contains(out.String(), "no changes") {
+	if err := run(c, []string{"config", "edit"}); err != nil || !strings.Contains(out.String(), "no changes") {
 		t.Errorf("%v %s", err, out)
 	}
 	if _, configs := rig.Store.Saved(); len(configs) != 0 {

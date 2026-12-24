@@ -1,4 +1,4 @@
-# pwrd: power control daemon, design (v28)
+# pwrd: power control daemon, design (v29)
 
 ## Principles
 - Idiomatic at every layer.
@@ -24,13 +24,15 @@
   - The CPU settings follow the file's current value, not the one about to be written. *Why:* that is what the firmware runs.
 - **ports** are interfaces owned by the engine, and adapters implement them. The engine never sees udev, sysfs or D-Bus types. *Why:* each I/O layer can be swapped for a fake in tests.
   - `Sensor[T]`: `Read`, plus `Subscribe`, which returns only once the watch is live.
-  - `CPU`: `Read` and `Apply`.
+  - `CPU`: `Apply`, which reads before it writes and returns what it changed.
   - `ProfileWriter` and `Store`.
 - **engine**: one goroutine owns all state. *Why:* state changes are serialized with no locks, so there are no races.
-  - Sensor signals arrive on capacity-1 channels with non-blocking sends. *Why:* a burst coalesces into one reconcile, which gives level-triggered behaviour with a free debounce.
+  - Sensor signals arrive on one capacity-1 channel with non-blocking sends. *Why:* a burst coalesces into one reconcile, which gives level-triggered behaviour with a free debounce.
   - API commands come in on their own channel, each carrying a reply channel. *Why:* commands must never be dropped.
   - Startup: subscribe every sensor, then do the first reconcile. *Why:* a change during startup can't be missed.
-  - Commands are served only after the first reading succeeded; until then callers wait (bounded by their context).
+  - Commands are served only after the first reading succeeded; until then callers wait, bounded by their context. Every D-Bus call gets 20 s, polkit included. *Why 20 s:* most clients give up after 25 s, so they see pwrd's error instead of a timeout.
+  - A context only cancels the wait: once the engine has taken a command, it runs to its end and its result is returned. *Why:* a caller that gave up halfway couldn't know whether its command ran, and nobody would release its hold.
+  - A watch that fails is logged and not reopened. *Why:* the 60 s resync still converges, and these sockets don't fail in practice.
   - A failed reconcile (read, write, CPU apply, state save) is retried with exponential backoff from 1 s up to the resync period, and reported in `LastError`. A command whose state change was accepted but couldn't be applied returns `ErrNotApplied`; the change stays and is retried with everything else. *Why:* the state is the intent; the hardware converges to it.
   - Status leaves the engine through one `Feed` per API consumer: the latest snapshot replaces the previous one and a capacity-1 channel signals it, while released holds accumulate until taken. *Why:* a slow D-Bus connection can never block the control loop, and no `ProfileReleased` signal is lost.
   - Changes the CPU adapter makes while pwrd's desired settings are unchanged are logged as drift (someone else wrote sysfs).
@@ -77,6 +79,7 @@
     - *Why:* USB-C only is the common case behind that reading. Getting "both" wrong only costs performance until USB-C is unplugged, whereas the opposite guess would advertise modes the firmware won't honour in the common case.
   - Status exposes `PowerSourceDetection` (`ec` or `fallback`), and the fallback is logged once with its reason. *Why:* a BIOS update that disables EC detection must not go unnoticed.
   - The EC read sits behind the PowerSource `Sensor` port, in its own adapter, which works as an anti-corruption layer: offsets specific to this model never leave it.
+- The bus connection closing stops pwrd with an error, and systemd restarts it. *Why:* a daemon without its bus serves nobody, and reconnecting would repeat the whole startup.
 - A source change only counts once the reading has been stable for about 2 s. *Why:* USB-C takes about 1 s to bring both signals up and sends a burst of uevents.
 - **Allowed modes:** the slim-tip charger allows all of them. USB-C and battery allow only low-power and balanced.
 - **Sources:** `battery`, `usb-c` and `slim-tip` (with or without USB-C). A USB-C charger the firmware refuses is `battery`. *Why:* the firmware runs exactly as on battery, so a separate source could only add config tables and memories that must agree with battery's, and plugging a useless charger would count as a source change.
@@ -103,10 +106,11 @@
   - `low-power`: powersave governor, EPP power, boost off, min freq lowest.
   - `balanced`: powersave governor, EPP balance_performance; `balanced.battery`: EPP balance_power. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
 - **Frequencies are symbolic in config:** min is `lowest` or `lowest_nonlinear`, max is `max` or a kHz value. They're resolved against sysfs at apply time, *after* boost is written, because `cpuinfo_max_freq` drops to nominal when boost is off. *Why:* writing a max that was read while boost was off would keep the cap at the nominal clock once boost comes back on.
+- **EPP `default` isn't accepted.** *Why:* the kernel stores it as a concrete value and never reads it back as `default`, so diff-apply would rewrite it and report drift on every resync.
 - **BatteryAware is implemented, not stubbed.** It's stored in config, true as installed. When it's false, every cell reads its profile's source-less chain (`<profile>`, then `default`): every source table is skipped. This is ppd's semantics, where the drivers stop tracking battery when the flag is off; "not battery aware" means no source condition applies, rather than picking one of the two AC sources. As installed it's identical, since the config has no charger tables. *Why:* `powerprofilesctl configure-battery-aware` keeps working, and the mirror has one fewer deviation. The firmware's mode restriction still applies regardless.
 - **Charger rules** are the per-source memory, switched by `remember_profile` (default true). *Why that name:* the key names what it does. *Why:* the one rule the design calls for, with the one knob it needs; fixed per-source profiles would be a speculative second mechanism.
 - **Charger rules have no default profiles.** On a source edge, write the profile remembered for the new source, if there is one. Otherwise do nothing. *Why:* the firmware already keeps a valid running mode, and the selection carries across the edge.
-- **What gets remembered:** the selection made while on a source, and only modes that source allows. A choice made while a source change is still debouncing isn't remembered. *Why:* it belongs to neither source with certainty.
+- **What gets remembered:** the selection made while on a source, and only modes that source allows. A choice made while a source change is still debouncing, or seen in the same reading as one, isn't remembered. *Why:* it belongs to neither source with certainty. It does win over the profile remembered for the new source when the change settles. *Why:* it is the most recent thing the user asked for.
   - Every observed change is manual, because the firmware never writes the file.
   - A selection inherited across an edge doesn't count, for example custom still selected after an unplug.
   - *Why:* this restores performance on replug after you've used quiet on battery, which the firmware alone doesn't do.
@@ -136,7 +140,7 @@
     - `SetOverride(a{sv})` and `ClearOverride`;
     - `GetConfig` and `ReplaceConfig(toml, expected_revision)`;
     - granular setters that build a new config and go through the same Validate, save and apply path (deferred with the granular pwrctl commands).
-  - Errors: `InvalidConfig`, `Unavailable` and `StaleRevision` in our namespace; a polkit refusal is the standard `org.freedesktop.DBus.Error.AccessDenied` and a malformed argument `InvalidArgs`. *Why:* standard names where one exists, as ppd does for polkit.
+  - Errors: `InvalidConfig`, `StaleRevision`, `NotSaved` (nothing changed) and `NotApplied` (the change is kept and retried) in our namespace; `Failed` for the rest; a polkit refusal is the standard `org.freedesktop.DBus.Error.AccessDenied` and a malformed argument `InvalidArgs`. *Why:* standard names where one exists, as ppd does for polkit.
   - **Startup order:** pwrd exports its objects, then requests `io.github.malinges.Pwrd`, the single-instance lock, before touching hardware; the ppd names follow once the first reading is applied. *Why objects first:* a client reacting to the name appearing (`pwrctl notify` after a pwrd restart) finds them; calls made before the first reading wait for it.
   - **`ConfigRevision` is the hex SHA-256 of the config file as saved.** *Why:* a content hash survives daemon restarts, so a revision read before a restart can't match a different config by accident, as a restarting counter could.
   - *Why a native interface:* the ppd API can't express custom or max-power, power sources, CPU settings or config.
@@ -149,7 +153,8 @@
     2. `Profiles` only lists what the current source allows (tuned-ppd does the same), so game-performance skips the hold on battery instead of the hold failing;
     3. external changes show up instantly, with no 2 s delay;
     4. Fn+Q releases holds (ppd keeps them dormant);
-    5. `PropertiesChanged` carries `Actions` with its declared type, where ppd sends a value of the wrong type.
+    5. `PropertiesChanged` carries `Actions` with its declared type, where ppd sends a value of the wrong type;
+    6. a call on an unknown interface fails with `UnknownInterface`, where GDBus answers `UnknownMethod`.
   - The full contract, with each rule's ppd source line and test, is `docs/ppd-compat.md`. In short: `ActiveProfile` is the ppd name of the *running* profile, so it is always in `Profiles`; `Version` is `0.30`, the API version cloned; `Profiles` entries report `Driver` = `multiple`, as ppd does with a CPU and a platform driver.
   - `Actions` and `ActionsInfo` are empty, and `SetActionEnabled` fails as "unknown action". That's ppd's own behaviour when no actions exist, so it isn't a deviation.
 - **Startup and single instance:**
@@ -168,7 +173,8 @@
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
   - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`.
-- **State:** `/var/lib/pwrd/state.toml` holds what the daemon learns: the last manual selection and the remembered profile per source (`StateDirectory=`).
+  - **A file edited by hand since pwrd loaded it is never overwritten:** changing the config through the API then fails with `StaleRevision` until a restart loads the edit. *Why:* the file is the user's intent, and a client toggling `battery_aware` must not silently discard it. An edit landing between the check and the rename can still be lost; no editor takes a lock that would prevent it.
+- **State:** `/var/lib/pwrd/state.toml` holds what the daemon learns: the remembered profile per source (`StateDirectory=`).
   - **TOML** too, through the same strict decoder. *Why:* one format, one decoding path, one set of tests. JSON's only advantage was needing no dependency, and the config already brings in the TOML library.
   - *Why split config from state:* the FHS separates configuration from runtime state, and it keeps your config free of daemon churn.
 - Both files have a version field. The state file's absence means nothing remembered; the config file's stops the daemon.
@@ -178,12 +184,12 @@
   3. rename it over the target;
   4. **fsync the directory.**
   - *Why the directory fsync:* the rename is a change to the directory. Without it, a crash right after a write can bring back the old file, even though the API already reported success. The write is still atomic either way; only durability is at stake.
-  - An error at any step fails the API call. Stale temp files are removed at startup.
+  - An error at any step fails the API call. If only the directory fsync fails, the new file is already in place, so pwrd applies it and still reports the error. *Why:* a restart would load it; keeping the old config would contradict the file. Stale temp files are removed at startup.
   - It's one small helper in `internal/store`, tested with fault injection at every step and a kill -9 loop.
-- **A missing or invalid config file stops the daemon at startup** with the error. *Why:* like sshd or nginx, running with settings other than the ones written would be silent misbehaviour; `pwrctl config edit` validates before saving, so this only happens after a hand edit. A corrupt **state** file is logged and replaced, since it only holds what pwrd re-learns.
+- **A missing or invalid config file stops the daemon at startup** with the error. *Why:* like sshd or nginx, running with settings other than the ones written would be silent misbehaviour; `pwrctl config edit` validates before saving, so this only happens after a hand edit. It exits with status 78 (`EX_CONFIG`), on which the unit doesn't restart it. A corrupt **state** file is logged and replaced, since it only holds what pwrd re-learns.
 
 ## Logging
-- `log/slog`, with `github.com/systemd/slog-journal` when `JOURNAL_STREAM` is set and a text handler otherwise. Structured fields cover drift, rejected writes, holds, edges and config revisions. *Why:* native journal priorities, and fields you can query with `journalctl`.
+- `log/slog`, with `github.com/systemd/slog-journal` when stderr is the stream `JOURNAL_STREAM` names and a text handler otherwise. *Why compare:* a terminal's shell inherits the variable, and pwrd run by hand must log to the terminal. Structured fields cover drift, rejected writes, holds, edges and config revisions. *Why:* native journal priorities, and fields you can query with `journalctl`.
 
 ## Packaging and deployment
 - **No cgo.** Every dependency is pure Go: godbus, x/sys (inotify, netlink), slog-journal, plain file reads and the stdlib. The Makefile builds with `CGO_ENABLED=0`, giving static binaries with no libc dependency. Only the `-race` test target enables cgo, because the race detector needs it on Linux. *Why:* releases don't depend on the system's C toolchain or libraries.
@@ -208,8 +214,9 @@
 - `pwrd.service`, aligned with tuned-ppd:
   - `Type=dbus` with `BusName=io.github.malinges.Pwrd`;
   - `Before=multi-user.target display-manager.target`, so the API is up before the desktop starts;
-  - `WantedBy=multi-user.target`.
-- **pacman hook on ppd upgrades:** it runs the introspection diff and the differential scenarios against the new ppd binary on a private bus, plus the real powerprofilesctl against pwrd. It warns and doesn't block. The package ships the mirror's compiled tests (`go test -c ./internal/mirror`) as `/usr/lib/pwrd/ppd-compat.test`, and the hook runs `TestIntrospection`, `TestDifferential` and `TestPowerprofilesctl` from it as `nobody`. *Why:* the check is exactly the test suite, with no second copy of the scenarios; as `nobody`, ppd under test can't change the system even if a path escaped its fake sysfs. *Why:* any API change upstream is flagged automatically, so there's no manual code review on each release.
+  - `WantedBy=multi-user.target`;
+  - `Restart=on-failure` with `RestartSec=5s`, except on status 78. *Why:* with the default 100 ms, five failures use up systemd's start limit within a second, so a driver that loads late would leave pwrd down for good.
+- **pacman hook on ppd upgrades:** it runs the introspection diff and the differential scenarios against the new ppd binary on a private bus, plus the real powerprofilesctl against pwrd. It warns and doesn't block. A skipped test is a warning too: ppd moving its binary must not pass for a match. The package ships the mirror's compiled tests (`go test -c ./internal/mirror`) as `/usr/lib/pwrd/ppd-compat.test`, and the hook runs `TestIntrospection`, `TestDifferential` and `TestPowerprofilesctl` from it as `nobody`. *Why:* the check is exactly the test suite, with no second copy of the scenarios; as `nobody`, ppd under test can't change the system even if a path escaped its fake sysfs. *Why:* any API change upstream is flagged automatically, so there's no manual code review on each release.
 
 ## Testing
 1. Compatibility spec `docs/ppd-compat.md`: each rule cites its ppd 0.30 source line and has a test ID. The deviations are listed.
@@ -276,26 +283,3 @@
 - Re-apply user CPU limits (ryzenadj-style) after charger and mode changes, because the firmware overwrites them. This would need SMU write access, which goes beyond pwrd's current zero-capability sandbox and needs its own design.
 - Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: outside custom and max-power, the firmware may override them, the way it re-applies its own limits on every charger change.
 - USB-C wattage tiers in the policy, CPU presets, granular pwrctl commands.
-
-## Implementation plan
-1. **Bootstrap** `~/git/pwrd` (local git, no remote):
-   - `go mod init github.com/malinges/pwrd`;
-   - the GPL-3.0 `LICENSE` and SPDX headers;
-   - a `.gitignore` excluding `testdata/raw/`;
-   - a Makefile: `build` (`CGO_ENABLED=0`), `test`, `test-race` (cgo on), `lint` (vet, staticcheck), `test-integration`, `accept`;
-   - this design as `docs/design.md`.
-   Packages are only created when they get code.
-2. **Contracts:**
-   - `docs/ppd-compat.md`, with the numbered rules and their ppd source references;
-   - the introspection XML for both interfaces;
-   - an example `pwrd.toml` and `state.toml`;
-   - the core value types (profile, source, CPU settings, holds, override).
-3. **core**, with its table and rapid tests.
-4. **engine**, with synctest tests.
-5. **Adapters:** sysfs, uevent, EC (with fixtures derived from `testdata/raw`), and the TOML store with durable writes.
-6. **D-Bus:** pwrd's own interface and the ppd mirror, the private-bus tests, the differential harness against real ppd, and the ported ppd tests.
-7. **pwrctl.**
-8. **Packaging:** PKGBUILD, unit, policies, the pacman hook, and the sandbox integration test.
-9. **Cutover:** hardware checklist and soak, then switch off the old services and mask ppd, with a written rollback.
-- Each step ends with its tests passing and a commit, and the next step starts only after your review.
-

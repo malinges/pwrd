@@ -78,7 +78,7 @@ Translation in both directions:
 | C40 | Setting `BatteryAware` checks polkit action `.configure-battery-aware`; refusal fails with `AccessDenied`. | daemon:998-1006 | `TestBatteryAware` |
 | C41 | Setting it to its current value fails with `org.freedesktop.DBus.Error.Failed` ("battery_aware is already set to"). | daemon:644-651 | `TestBatteryAware` |
 | C42 | Changing it releases all holds, because ppd restarts its drivers. | daemon:657, 1478-1524 | `TestBatteryAwareReleasesHolds` |
-| C43 | When false, CPU settings ignore the power source (ppd stops listening to UPower). | daemon:1727-1731 | core `TestBatteryAwareOff` |
+| C43 | When false, CPU settings ignore the power source (ppd stops listening to UPower). | daemon:1727-1731 | core `TestBatteryAwareOffIgnoresSourceTables` |
 | C44 | `SetActionEnabled` on the legacy interface fails with `UnknownMethod`. | daemon:1072-1077 | `TestSetActionEnabledLegacy` |
 | C45 | `SetActionEnabled` on the modern interface checks `.configure-action`, then fails with `InvalidArgs` ("No such action"), since no action exists. | daemon:1079-1091, 1014-1035; tests:2135 | `TestSetActionEnabledUnknown` |
 

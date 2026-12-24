@@ -18,7 +18,7 @@ import (
 	"github.com/malinges/pwrd/internal/bus"
 	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
-	"github.com/malinges/pwrd/internal/dbusapi"
+	"github.com/malinges/pwrd/internal/dbusapi/dbusapitest"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
 )
 
@@ -75,31 +75,16 @@ func wantErr(t *testing.T, err error, name string) {
 
 func TestIntrospection(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
-	var data string
-	if err := e.obj.Call("org.freedesktop.DBus.Introspectable.Introspect", 0).Store(&data); err != nil {
-		t.Fatal(err)
-	}
-	node, err := dbusapi.Parse(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(node.Interfaces, func(i dbusapi.Iface) bool { return i.Name == Iface })
-	if i < 0 || !reflect.DeepEqual(node.Interfaces[i], dbusapi.Contract(Iface)) {
-		t.Fatal("introspection differs from the contract")
-	}
-	var all map[string]dbus.Variant
-	if err := e.obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, Iface).Store(&all); err != nil {
-		t.Fatal(err)
-	}
-	contract := dbusapi.Contract(Iface)
-	if len(all) != len(contract.Properties) {
-		t.Errorf("serves %d properties, contract has %d", len(all), len(contract.Properties))
-	}
-	for _, p := range contract.Properties {
-		if v, ok := all[p.Name]; !ok || v.Signature().String() != p.Type {
-			t.Errorf("%s: served %v, contract type %s", p.Name, v.Signature(), p.Type)
-		}
-	}
+	dbusapitest.CheckServed(t, e.obj, Iface)
+}
+
+func TestPropertyErrors(t *testing.T) {
+	e := setup(t, core.Balanced, core.SlimTip)
+	_, err := e.obj.GetProperty(Iface + ".Nope")
+	wantErr(t, err, bus.ErrUnknownProperty)
+	wantErr(t, e.obj.SetProperty(Iface+".PowerSource", dbus.MakeVariant("battery")), bus.ErrPropertyRO)
+	_, err = e.obj.GetProperty("org.example.Nope.X")
+	wantErr(t, err, bus.ErrUnknownIface)
 }
 
 func TestStatusProperties(t *testing.T) {
@@ -146,7 +131,7 @@ func TestSetProfile(t *testing.T) {
 func TestSetProfileNotApplied(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
 	e.rig.Writer.SetErr(errors.New("EIO"))
-	wantErr(t, e.call("SetProfile", "performance").Err, ErrUnavailable)
+	wantErr(t, e.call("SetProfile", "performance").Err, ErrNotApplied)
 	if got := e.get("LastError"); !strings.Contains(got.(string), "EIO") {
 		t.Errorf("LastError = %q", got)
 	}
@@ -223,6 +208,14 @@ func TestConfig(t *testing.T) {
 	}
 	if err := e.call("GetConfig").Store(&text, &rev); err != nil || text != mine {
 		t.Errorf("GetConfig after replace = %q, %v", text, err)
+	}
+	e.rig.Store.SetErr(errors.New("EROFS"))
+	wantErr(t, e.call("ReplaceConfig", mine+"# more\n", newRev).Err, ErrNotSaved)
+	e.rig.Store.SetErr(nil)
+	e.rig.CPU.SetErr(errors.New("EIO"))
+	wantErr(t, e.call("ReplaceConfig", mine+"# more\n", newRev).Err, ErrNotApplied)
+	if e.get("ConfigRevision") == newRev {
+		t.Error("NotApplied, but the config was not kept")
 	}
 	e.polkit.Allow()
 	wantErr(t, e.call("ReplaceConfig", mine, newRev).Err, bus.ErrAccessDenied)

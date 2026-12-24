@@ -10,6 +10,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
 )
@@ -90,4 +91,33 @@ func TestNotifyOnRefusal(t *testing.T) {
 	refused.ChargerRefused = true
 	rig.Power.Set(refused)
 	expectShown(t, shown, 1)
+}
+
+// notifications is a mock notification service recording replaced ids.
+type notifications struct{ replaces chan uint32 }
+
+func (n notifications) Notify(_ string, replaces uint32, _, _, _ string, _ []string, _ map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
+	n.replaces <- replaces
+	return 7, nil
+}
+
+func TestDesktopNotifierReplaces(t *testing.T) {
+	addr := bustest.Start(t)
+	service := bustest.Connect(t, addr)
+	mock := notifications{make(chan uint32, 2)}
+	if err := service.Export(mock, "/org/freedesktop/Notifications", "org.freedesktop.Notifications"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RequestName("org.freedesktop.Notifications", dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	n := newDesktopNotifier(bustest.Connect(t, addr))
+	for _, want := range []uint32{0, 7} {
+		if err := n.show(); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-mock.replaces; got != want {
+			t.Errorf("replaces %d, want %d", got, want)
+		}
+	}
 }

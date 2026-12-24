@@ -25,7 +25,7 @@ func (c client) notify() error {
 			return fmt.Errorf("session bus: %w", err)
 		}
 		defer session.Close()
-		show = (&desktopNotifier{obj: session.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")}).show
+		show = newDesktopNotifier(session).show
 	}
 	signals, err := subscribe(c.conn)
 	if err != nil {
@@ -110,6 +110,10 @@ func (c client) watchRefused(ctx context.Context, signals <-chan *dbus.Signal, s
 type desktopNotifier struct {
 	obj dbus.BusObject
 	id  uint32
+}
+
+func newDesktopNotifier(session *dbus.Conn) *desktopNotifier {
+	return &desktopNotifier{obj: session.Object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")}
 }
 
 func (n *desktopNotifier) show() error {

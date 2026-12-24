@@ -11,7 +11,7 @@
 
   CPU settings dictionaries (a{sv}) use these keys:
     governor  s  "powersave" or "performance"
-    epp       s  energy_performance_preference: "default", "performance",
+    epp       s  energy_performance_preference: "performance",
                  "balance_performance", "balance_power" or "power"
     boost     b
     min_freq  s  "lowest" or "lowest_nonlinear"
@@ -20,9 +20,12 @@
 
   Errors:
     io.github.malinges.Pwrd1.Error.InvalidConfig  the config text or an override does not validate
-    io.github.malinges.Pwrd1.Error.StaleRevision  ReplaceConfig's expected revision is not the current one
-    io.github.malinges.Pwrd1.Error.Unavailable    saving failed, or the change was accepted but applying it
-                                                  failed (it is retried; LastError says why)
+    io.github.malinges.Pwrd1.Error.StaleRevision  ReplaceConfig's expected revision is not the current one,
+                                                  or the file was edited by hand since pwrd loaded it
+    io.github.malinges.Pwrd1.Error.NotSaved       saving the config failed; nothing changed
+    io.github.malinges.Pwrd1.Error.NotApplied     the change is kept (and saved, for a config), but applying it
+                                                  failed; it is retried, and LastError says why
+    org.freedesktop.DBus.Error.Failed             anything else, such as no reading of the hardware yet
     org.freedesktop.DBus.Error.AccessDenied       polkit refused the caller
     org.freedesktop.DBus.Error.InvalidArgs        an argument is malformed (unknown profile name)
 -->

@@ -5,14 +5,14 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/malinges/pwrd/internal/core"
+	"github.com/malinges/pwrd/internal/tomlfile"
 )
 
 // Version is the config format version this package reads and writes.
@@ -55,20 +55,8 @@ type patchDTO struct {
 // pwrd.toml(5)). Unknown keys are errors.
 func Parse(text []byte) (core.Config, error) {
 	var f file
-	dec := toml.NewDecoder(bytes.NewReader(text))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
-		var strict *toml.StrictMissingError
-		if errors.As(err, &strict) {
-			return core.Config{}, fmt.Errorf("unknown keys:\n%s", strict.String())
-		}
+	if err := tomlfile.Decode(text, Version, &f); err != nil {
 		return core.Config{}, err
-	}
-	if f.Version == nil {
-		return core.Config{}, errors.New("version: missing")
-	}
-	if *f.Version != Version {
-		return core.Config{}, fmt.Errorf("version %d: only version %d is supported", *f.Version, Version)
 	}
 
 	var errs []error
@@ -80,7 +68,8 @@ func Parse(text []byte) (core.Config, error) {
 	}
 
 	tables := map[core.TableKey]core.CPUPatch{}
-	for name, dto := range f.Profiles {
+	for _, name := range slices.Sorted(maps.Keys(f.Profiles)) {
+		dto := f.Profiles[name]
 		scope, err := core.ParseProfileScope(name)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("profiles.%s: %w", name, err))
@@ -246,8 +235,8 @@ func FormatResolved(c core.Config) []byte {
 			} else {
 				fmt.Fprintf(&b, "\n[%s]\n", p)
 			}
-			cpu, o := r.CPU, r.Origins
-			lines := settingLines(core.CPUPatch{Governor: &cpu.Governor, EPP: &cpu.EPP, Boost: &cpu.Boost, MinFreq: &cpu.MinFreq, MaxFreq: &cpu.MaxFreq})
+			o := r.Origins
+			lines := settingLines(r.CPU.Patch())
 			for i, origin := range []core.TableKey{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq} {
 				fmt.Fprintf(&b, "%-30s # from %s\n", lines[i], origin)
 			}

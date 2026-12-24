@@ -5,7 +5,13 @@
 # and a temporary fake sysfs, as nobody so nothing on the system can change.
 # Always exits 0: a difference is a warning to read, not an install failure.
 tests='^(TestIntrospection|TestDifferential|TestPowerprofilesctl)$'
-if out=$(cd / && runuser -u nobody -- /usr/lib/pwrd/ppd-compat.test -test.run "$tests" 2>&1); then
+if out=$(cd / && runuser -u nobody -- /usr/lib/pwrd/ppd-compat.test -test.v -test.run "$tests" 2>&1); then
+	# A test skips when it can't find what it tests, such as a moved binary.
+	if printf '%s\n' "$out" | grep -q '^--- SKIP'; then
+		echo "pwrd: WARNING: the ppd API mirror was not fully checked:"
+		printf '%s\n' "$out" | grep -A 2 '^--- SKIP' | sed 's/^/    /'
+		exit 0
+	fi
 	echo "pwrd: the ppd API mirror matches the installed power-profiles-daemon."
 else
 	echo "pwrd: WARNING: the installed power-profiles-daemon differs from pwrd's mirror."

@@ -6,10 +6,15 @@
 package bus
 
 import (
+	"context"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
+
+	"github.com/malinges/pwrd/internal/dbusapi"
 )
 
 // Standard D-Bus error names.
@@ -26,6 +31,33 @@ const (
 // Errorf builds a D-Bus error with a formatted message.
 func Errorf(name, format string, args ...any) *dbus.Error {
 	return dbus.NewError(name, []any{fmt.Sprintf(format, args...)})
+}
+
+// callTimeout bounds the handling of one method call, polkit's answer
+// included. It is below the 25 s after which most clients give up.
+const callTimeout = 20 * time.Second
+
+// CallContext is the context for handling one method call; godbus passes none.
+func CallContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), callTimeout)
+}
+
+// Export exports an object at path serving the contract interface iface:
+// its methods, its properties and its introspection data.
+func Export[S any](conn *dbus.Conn, path dbus.ObjectPath, iface string, methods any, props *Properties[S]) error {
+	for _, e := range []struct {
+		v     any
+		iface string
+	}{
+		{methods, iface},
+		{props, "org.freedesktop.DBus.Properties"},
+		{introspect.Introspectable(dbusapi.NodeXML(iface)), "org.freedesktop.DBus.Introspectable"},
+	} {
+		if err := conn.Export(e.v, path, e.iface); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Property is one D-Bus property, read from a snapshot of type S. Set is nil
@@ -52,7 +84,7 @@ func (i Interface[S]) Values(s S) map[string]any {
 // every Get or GetAll reads one fresh snapshot, so a client that just changed
 // something reads its own write.
 type Properties[S any] struct {
-	Snapshot func() (S, *dbus.Error)
+	Snapshot func(context.Context) (S, error)
 	Ifaces   map[string]Interface[S]
 	// GDBusErrors reports unknown and read-only properties as InvalidArgs,
 	// as GDBus does, instead of the specific standard names.
@@ -71,6 +103,16 @@ func (p *Properties[S]) lookup(iface, name string) (Property[S], *dbus.Error) {
 	return prop, nil
 }
 
+func (p *Properties[S]) snapshot() (S, *dbus.Error) {
+	ctx, cancel := CallContext()
+	defer cancel()
+	s, err := p.Snapshot(ctx)
+	if err != nil {
+		return s, Errorf(ErrFailed, "%v", err)
+	}
+	return s, nil
+}
+
 func (p *Properties[S]) errName(name string) string {
 	if p.GDBusErrors {
 		return ErrInvalidArgs
@@ -84,7 +126,7 @@ func (p *Properties[S]) Get(iface, name string) (dbus.Variant, *dbus.Error) {
 	if err != nil {
 		return dbus.Variant{}, err
 	}
-	s, err := p.Snapshot()
+	s, err := p.snapshot()
 	if err != nil {
 		return dbus.Variant{}, err
 	}
@@ -97,7 +139,7 @@ func (p *Properties[S]) GetAll(iface string) (map[string]dbus.Variant, *dbus.Err
 	if !ok {
 		return nil, Errorf(ErrUnknownIface, "No such interface '%s'", iface)
 	}
-	s, err := p.Snapshot()
+	s, err := p.snapshot()
 	if err != nil {
 		return nil, err
 	}

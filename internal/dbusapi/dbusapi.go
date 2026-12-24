@@ -6,7 +6,6 @@ package dbusapi
 
 import (
 	"embed"
-	"encoding/xml"
 	"fmt"
 	"regexp"
 )
@@ -73,50 +72,4 @@ func NodeXML(name string) string {
  "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node>
 ` + standard + "  " + InterfaceXML(name) + "\n</node>\n"
-}
-
-// Node is the parsed shape of introspection data, for comparing what an
-// object exports with its contract.
-type Node struct {
-	Interfaces []Iface `xml:"interface"`
-}
-
-type Iface struct {
-	Name       string   `xml:"name,attr"`
-	Methods    []Member `xml:"method"`
-	Signals    []Member `xml:"signal"`
-	Properties []Prop   `xml:"property"`
-}
-
-type Member struct {
-	Name string `xml:"name,attr"`
-	Args []Arg  `xml:"arg"`
-}
-
-type Arg struct {
-	Name      string `xml:"name,attr"`
-	Type      string `xml:"type,attr"`
-	Direction string `xml:"direction,attr"`
-}
-
-type Prop struct {
-	Name   string `xml:"name,attr"`
-	Type   string `xml:"type,attr"`
-	Access string `xml:"access,attr"`
-}
-
-// Parse parses introspection XML.
-func Parse(data string) (Node, error) {
-	var n Node
-	err := xml.Unmarshal([]byte(data), &n)
-	return n, err
-}
-
-// Contract returns the parsed contract interface.
-func Contract(name string) Iface {
-	n, err := Parse("<node>" + InterfaceXML(name) + "</node>")
-	if err != nil || len(n.Interfaces) != 1 {
-		panic(fmt.Sprintf("dbusapi: bad contract %s: %v", name, err))
-	}
-	return n.Interfaces[0]
 }

@@ -5,14 +5,11 @@
 package statefile
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/pelletier/go-toml/v2"
-
 	"github.com/malinges/pwrd/internal/core"
+	"github.com/malinges/pwrd/internal/tomlfile"
 )
 
 // Version is the state format version this package reads and writes.
@@ -26,16 +23,8 @@ type file struct {
 // Parse decodes state.toml.
 func Parse(text []byte) (core.Memory, error) {
 	var f file
-	dec := toml.NewDecoder(bytes.NewReader(text))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&f); err != nil {
+	if err := tomlfile.Decode(text, Version, &f); err != nil {
 		return core.Memory{}, err
-	}
-	if f.Version == nil {
-		return core.Memory{}, errors.New("version: missing")
-	}
-	if *f.Version != Version {
-		return core.Memory{}, fmt.Errorf("version %d: only version %d is supported", *f.Version, Version)
 	}
 	var m core.Memory
 	for sourceName, profileName := range f.Remembered {

@@ -26,8 +26,8 @@ remember_profile = true
 #
 # The settings:
 #   governor  "powersave" or "performance"
-#   epp       "default", "performance", "balance_performance", "balance_power"
-#             or "power". The performance governor requires "performance".
+#   epp       "performance", "balance_performance", "balance_power" or "power".
+#             The performance governor requires "performance".
 #   boost     true or false
 #   min_freq  "lowest" (cpuinfo_min_freq) or "lowest_nonlinear"
 #   max_freq  "max" (cpuinfo_max_freq) or a cap in kHz, such as 4500000

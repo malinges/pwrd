@@ -49,27 +49,27 @@ func newRoot(t *testing.T, ecImage string, mains string, ucsi ...string) (*Sourc
 	return &Source{Root: root, model: model{product: "83LT", dsdt: hex.EncodeToString(sum[:])}}, root
 }
 
+// No USB-C port is online here: TestECRefusedByPort covers refusals.
 func TestECFixtures(t *testing.T) {
 	for _, tt := range []struct {
-		image   string
-		src     core.Source
-		refused bool
-		watts   uint32
-		gpu     uint8
+		image string
+		src   core.Source
+		watts uint32
+		gpu   uint8
 	}{
-		{"battery", core.Battery, false, 0, 0},
-		{"usbc-100w", core.USBC, false, 100, 2},
-		{"usbc-94w", core.USBC, false, 94, 3},
-		{"usbc-60w-refused", core.Battery, false, 0, 0}, // no port online in this root
-		{"slim-tip", core.SlimTip, false, 245, 0},
-		{"usbc-and-slim-tip", core.SlimTip, false, 245, 0},
+		{"battery", core.Battery, 0, 0},
+		{"usbc-100w", core.USBC, 100, 2},
+		{"usbc-94w", core.USBC, 94, 3},
+		{"usbc-60w-refused", core.Battery, 0, 0},
+		{"slim-tip", core.SlimTip, 245, 0},
+		{"usbc-and-slim-tip", core.SlimTip, 245, 0},
 	} {
 		s, _ := newRoot(t, tt.image, "1")
 		r, err := s.Read()
 		if err != nil {
 			t.Fatalf("%s: %v", tt.image, err)
 		}
-		want := engine.PowerReading{Source: tt.src, ChargerRefused: tt.refused, Detection: engine.DetectEC, AdapterWatts: tt.watts, GPULevel: tt.gpu}
+		want := engine.PowerReading{Source: tt.src, Detection: engine.DetectEC, AdapterWatts: tt.watts, GPULevel: tt.gpu}
 		if r != want {
 			t.Errorf("%s: %+v, want %+v", tt.image, r, want)
 		}
@@ -213,5 +213,10 @@ func TestUnreadableDSDTIsReadError(t *testing.T) {
 	os.Remove(filepath.Join(root, dsdt))
 	if r, _ := s.Read(); r.Reason != engine.ReasonReadError {
 		t.Errorf("%+v", r)
+	}
+	// Not cached: once readable, the EC is used.
+	put(t, root, dsdt, []byte(fakeDSDT))
+	if r, _ := s.Read(); r.Detection != engine.DetectEC {
+		t.Errorf("after it became readable: %+v", r)
 	}
 }

@@ -11,10 +11,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"sync"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/godbus/dbus/v5/introspect"
 
 	"github.com/malinges/pwrd/internal/bus"
 	"github.com/malinges/pwrd/internal/core"
@@ -52,11 +50,6 @@ type Mirror struct {
 	log  *slog.Logger
 
 	objects []*object
-
-	mu sync.Mutex
-	// holdIface records which object each hold was taken on, so
-	// ProfileReleased comes from the same one (C36).
-	holdIface map[core.Cookie]*object
 }
 
 // object is one of the two exported objects.
@@ -72,7 +65,7 @@ type object struct {
 
 // Export exports both objects on conn; it does not request the bus names.
 func Export(conn *dbus.Conn, eng Engine, auth bus.Authorizer, log *slog.Logger) (*Mirror, error) {
-	m := &Mirror{conn: conn, eng: eng, auth: auth, log: log, holdIface: map[core.Cookie]*object{}}
+	m := &Mirror{conn: conn, eng: eng, auth: auth, log: log}
 	for _, o := range []*object{
 		{m: m, path: Path, iface: Name, modern: true},
 		{m: m, path: LegacyPath, iface: LegacyName},
@@ -82,39 +75,22 @@ func Export(conn *dbus.Conn, eng Engine, auth bus.Authorizer, log *slog.Logger) 
 		if o.modern {
 			methods = modernMethods{legacyMethods{o}}
 		}
-		props := &bus.Properties[engine.Status]{
-			Snapshot:    m.status,
+		if err := bus.Export(conn, o.path, o.iface, methods, &bus.Properties[engine.Status]{
+			Snapshot:    eng.Status,
 			GDBusErrors: true, // C19
 			Ifaces:      map[string]bus.Interface[engine.Status]{o.iface: o.props},
-		}
-		for _, e := range []struct {
-			v     any
-			iface string
-		}{
-			{methods, o.iface},
-			{props, "org.freedesktop.DBus.Properties"},
-			{introspect.Introspectable(dbusapi.NodeXML(o.iface)), "org.freedesktop.DBus.Introspectable"},
-		} {
-			if err := conn.Export(e.v, o.path, e.iface); err != nil {
-				return nil, err
-			}
+		}); err != nil {
+			return nil, err
 		}
 		m.objects = append(m.objects, o)
 	}
 	return m, nil
 }
 
-func (m *Mirror) status() (engine.Status, *dbus.Error) {
-	st, err := m.eng.Status(context.Background())
-	if err != nil {
-		return st, bus.Errorf(bus.ErrFailed, "%v", err)
-	}
-	return st, nil
-}
-
 // Run emits PropertiesChanged on both objects (C18) and ProfileReleased to
 // holders (C36) as the engine's status changes, and releases the holds of
-// clients that leave the bus (C38). It returns when ctx is done.
+// clients that leave the bus (C38). It returns when ctx is done, or with an
+// error when the bus connection closes.
 func (m *Mirror) Run(ctx context.Context, feed *engine.Feed) error {
 	if err := m.conn.AddMatchSignalContext(ctx,
 		dbus.WithMatchSender("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged")); err != nil {
@@ -132,7 +108,10 @@ func (m *Mirror) Run(ctx context.Context, feed *engine.Feed) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case sig := <-signals:
+		case sig, ok := <-signals:
+			if !ok {
+				return errors.New("system bus connection closed")
+			}
 			m.nameOwnerChanged(ctx, sig)
 		case <-feed.C():
 			st, released := feed.Take()
@@ -163,17 +142,13 @@ func (m *Mirror) nameOwnerChanged(ctx context.Context, sig *dbus.Signal) {
 
 func (m *Mirror) released(released []core.Released) {
 	for _, r := range released {
-		m.mu.Lock()
-		o, ok := m.holdIface[r.Cookie]
-		delete(m.holdIface, r.Cookie)
-		m.mu.Unlock()
-		if !ok {
-			// Every hold is added by HoldProfile, which records it first.
-			m.log.Error("released hold was never recorded", "cookie", r.Cookie)
-			continue
-		}
-		if err := bus.EmitTo(m.conn, r.Hold.Owner, o.path, o.iface, "ProfileReleased", uint32(r.Cookie)); err != nil {
-			m.log.Warn("ProfileReleased not sent", "owner", r.Hold.Owner, "err", err)
+		for _, o := range m.objects {
+			if o.iface != r.Hold.Interface {
+				continue
+			}
+			if err := bus.EmitTo(m.conn, r.Hold.Owner, o.path, o.iface, "ProfileReleased", uint32(r.Cookie)); err != nil {
+				m.log.Warn("ProfileReleased not sent", "owner", r.Hold.Owner, "err", err)
+			}
 		}
 	}
 }
@@ -261,7 +236,8 @@ func holdsValue(st engine.Status) any {
 
 // setActiveProfile is C20-C24.
 func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Error {
-	ctx := context.Background()
+	ctx, cancel := bus.CallContext()
+	defer cancel()
 	if err := o.m.auth.Check(ctx, sender, actionPrefix+"switch-profile"); err != nil {
 		return err
 	}
@@ -273,9 +249,9 @@ func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Erro
 	if !ok {
 		return bus.Errorf(bus.ErrFailed, "Invalid profile name '%s'", name)
 	}
-	st, err := o.m.status()
+	st, err := o.m.eng.Status(ctx)
 	if err != nil {
-		return err
+		return bus.Errorf(bus.ErrFailed, "%v", err)
 	}
 	if !available(st, p) {
 		return bus.Errorf(bus.ErrFailed, "Cannot switch to unavailable profile '%s'", name)
@@ -288,7 +264,8 @@ func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Erro
 
 // setBatteryAware is C40-C42.
 func (o *object) setBatteryAware(sender dbus.Sender, v dbus.Variant) *dbus.Error {
-	ctx := context.Background()
+	ctx, cancel := bus.CallContext()
+	defer cancel()
 	if err := o.m.auth.Check(ctx, sender, actionPrefix+"configure-battery-aware"); err != nil {
 		return err
 	}
@@ -316,7 +293,8 @@ type legacyMethods struct{ o *object }
 // HoldProfile is C30-C34.
 func (l legacyMethods) HoldProfile(sender dbus.Sender, profile, reason, appID string) (uint32, *dbus.Error) {
 	o := l.o
-	ctx := context.Background()
+	ctx, cancel := bus.CallContext()
+	defer cancel()
 	if err := o.m.auth.Check(ctx, sender, actionPrefix+"hold-profile"); err != nil {
 		return 0, err
 	}
@@ -329,14 +307,7 @@ func (l legacyMethods) HoldProfile(sender dbus.Sender, profile, reason, appID st
 	default:
 		return 0, bus.Errorf(bus.ErrInvalidArgs, "Only profiles 'performance' and 'power-saver' can be a hold profile")
 	}
-	// Holding mu until the cookie is recorded makes a release that races
-	// with this call wait for the record, so its signal isn't lost.
-	o.m.mu.Lock()
-	cookie, err := o.m.eng.AddHold(ctx, core.Hold{Kind: kind, Reason: reason, ApplicationID: appID, Owner: string(sender)})
-	if cookie != 0 {
-		o.m.holdIface[cookie] = o
-	}
-	o.m.mu.Unlock()
+	cookie, err := o.m.eng.AddHold(ctx, core.Hold{Kind: kind, Reason: reason, ApplicationID: appID, Owner: string(sender), Interface: o.iface})
 	switch {
 	case errors.Is(err, core.ErrUnavailable):
 		return 0, bus.Errorf(bus.ErrInvalidArgs, "Cannot hold profile '%s' as it is not available", profile)
@@ -347,14 +318,21 @@ func (l legacyMethods) HoldProfile(sender dbus.Sender, profile, reason, appID st
 	// NameOwnerChanged came too early to release it (C38).
 	var owner string
 	if err := o.m.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, string(sender)).Store(&owner); err != nil {
-		o.m.eng.ReleaseOwner(ctx, string(sender))
+		// A context of its own: ctx may be what failed the call.
+		ctx, cancel := bus.CallContext()
+		defer cancel()
+		if err := o.m.eng.ReleaseOwner(ctx, string(sender)); err != nil {
+			o.m.log.Warn("holds of a vanished client not released", "owner", sender, "err", err)
+		}
 	}
 	return uint32(cookie), nil
 }
 
 // ReleaseProfile is C35.
 func (l legacyMethods) ReleaseProfile(cookie uint32) *dbus.Error {
-	err := l.o.m.eng.ReleaseHold(context.Background(), core.Cookie(cookie))
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	err := l.o.m.eng.ReleaseHold(ctx, core.Cookie(cookie))
 	switch {
 	case errors.Is(err, core.ErrNoHold):
 		return bus.Errorf(bus.ErrInvalidArgs, "No hold with cookie  %d", cookie)
@@ -369,7 +347,9 @@ type modernMethods struct{ legacyMethods }
 
 // SetActionEnabled is C45: no action exists.
 func (m modernMethods) SetActionEnabled(sender dbus.Sender, action string, _ bool) *dbus.Error {
-	if err := m.o.m.auth.Check(context.Background(), sender, actionPrefix+"configure-action"); err != nil {
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	if err := m.o.m.auth.Check(ctx, sender, actionPrefix+"configure-action"); err != nil {
 		return err
 	}
 	return bus.Errorf(bus.ErrInvalidArgs, "No such action '%s'", action)

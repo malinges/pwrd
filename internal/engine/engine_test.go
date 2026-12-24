@@ -463,8 +463,10 @@ func TestMemorySaveIsRetried(t *testing.T) {
 		if err := r.Engine.SetProfile(ctx, core.Performance); !errors.Is(err, engine.ErrNotApplied) {
 			t.Fatalf("SetProfile = %v", err)
 		}
+		// The profile write's own notification reconciles, and fails, again.
+		synctest.Wait()
 		r.Store.SetErr(nil)
-		time.Sleep(engine.RetryMin)
+		time.Sleep(2 * engine.RetryMin)
 		if st := status(t, r); st.LastError != "" {
 			t.Errorf("LastError = %q", st.LastError)
 		}

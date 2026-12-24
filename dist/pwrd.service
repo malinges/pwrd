@@ -14,7 +14,11 @@ Before=multi-user.target display-manager.target
 Type=dbus
 BusName=io.github.malinges.Pwrd
 ExecStart=/usr/bin/pwrd
+# Keep retrying what may clear up, such as a driver that loads late: 5 s apart,
+# restarts never reach systemd's start limit. A bad config (EX_CONFIG) won't.
 Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=78
 
 ConfigurationDirectory=pwrd
 StateDirectory=pwrd

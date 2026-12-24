@@ -91,7 +91,8 @@ or
 On exit it is validated, saved as written and applied. If it is invalid,
 pwrctl shows why and offers to edit again. If someone else changed the
 configuration meanwhile, nothing is saved and the edit is kept in a
-temporary file.
+temporary file. The same happens if the file itself was edited by hand since
+pwrd started: restart pwrd to load that edit first.
 .TP
 .B notify
 Run until stopped, showing a desktop notification each time the firmware

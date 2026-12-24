@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestParseGolden(t *testing.T) {
@@ -59,15 +61,50 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
-func TestSubscribeBindsAndStops(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	if err := Subscribe(ctx, slog.Default(), "power_supply", func() {}); err != nil {
-		t.Skipf("no uevent socket here: %v", err)
+// Only the subsystem's events and lost events notify; a dead socket does once.
+func TestListen(t *testing.T) {
+	power, err := os.ReadFile("testdata/adp0-change.bin")
+	if err != nil {
+		t.Fatal(err)
 	}
-	cancel()
+	other := []byte("add@/x\x00ACTION=add\x00DEVPATH=/x\x00SUBSYSTEM=usb\x00")
+	for _, tt := range []struct {
+		name string
+		msg  []byte
+		err  error
+		want int // notifications, the final failure's included
+	}{
+		{"power_supply", power, nil, 2},
+		{"other subsystem", other, nil, 1},
+		{"malformed", []byte("junk"), nil, 1},
+		{"overflow", nil, unix.ENOBUFS, 2},
+	} {
+		calls, notified := 0, 0
+		recv := func(buf []byte) (int, error) {
+			if calls++; calls == 1 {
+				return copy(buf, tt.msg), tt.err
+			}
+			return 0, unix.EBADF
+		}
+		listen(t.Context(), slog.New(slog.DiscardHandler), "power_supply", recv, func() { notified++ })
+		if notified != tt.want {
+			t.Errorf("%s: %d notifications, want %d", tt.name, notified, tt.want)
+		}
+	}
 }
 
-func TestCancelLogsNothing(t *testing.T) {
+// Cancelling stops the reader, closes the socket and logs nothing.
+func TestSubscribeStops(t *testing.T) {
+	sockets := func() int {
+		n := 0
+		fds, _ := os.ReadDir("/proc/self/fd")
+		for _, fd := range fds {
+			if link, _ := os.Readlink("/proc/self/fd/" + fd.Name()); strings.HasPrefix(link, "socket:") {
+				n++
+			}
+		}
+		return n
+	}
 	var buf strings.Builder
 	var mu sync.Mutex
 	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
@@ -75,12 +112,21 @@ func TestCancelLogsNothing(t *testing.T) {
 		defer mu.Unlock()
 		return buf.Write(p)
 	}), nil))
+	before := sockets()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	if err := Subscribe(ctx, log, "power_supply", func() {}); err != nil {
 		t.Skipf("no uevent socket here: %v", err)
 	}
+	if sockets() != before+1 {
+		t.Fatal("no socket opened")
+	}
 	cancel()
-	time.Sleep(100 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); sockets() != before; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("socket still open after cancel")
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if buf.Len() != 0 {

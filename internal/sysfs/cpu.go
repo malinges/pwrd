@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strconv"
 
 	"github.com/malinges/pwrd/internal/core"
@@ -42,7 +41,6 @@ func (c CPU) Apply(s core.CPUSettings) ([]engine.CPUChange, error) {
 	if len(dirs) == 0 {
 		return nil, errors.New("no cpufreq policies")
 	}
-	sort.Strings(dirs)
 
 	var changes []engine.CPUChange
 	var errs []error

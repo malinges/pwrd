@@ -12,7 +12,7 @@ unit=$(dirname "$0")/../dist/pwrd.service
 # its directories. /etc/pwrd may not exist yet; systemd creates it for the
 # real unit, so here a missing one is ignored.
 props=$(sed -n '/^\[Service\]/,/^\[/p' "$unit" | grep -E '^[A-Za-z]+=' |
-	grep -vE '^(Type|BusName|ExecStart|Restart|ConfigurationDirectory|StateDirectory)=' |
+	grep -vE '^(Type|BusName|ExecStart|Restart[A-Za-z]*|ConfigurationDirectory|StateDirectory)=' |
 	sed 's|^ReadWritePaths=/etc/pwrd$|ReadWritePaths=-/etc/pwrd|')
 
 set --

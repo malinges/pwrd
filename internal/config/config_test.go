@@ -157,6 +157,7 @@ func TestParseErrors(t *testing.T) {
 	tests := map[string]struct{ text, want string }{
 		"no version":                {"battery_aware = true\n", "version: missing"},
 		"future version":            {"version = 2\n", "only version 1"},
+		"future version, new key":   {"version = 2\nnew = 1\n", "only version 1"},
 		"no battery_aware":          {"version = 1\nremember_profile = true\n", "battery_aware: missing"},
 		"no remember_profile":       {"version = 1\nbattery_aware = true\n", "remember_profile: missing"},
 		"no default":                {flags, "default: governor, epp, boost, min_freq, max_freq missing"},

@@ -4,13 +4,9 @@ package bus
 
 import (
 	"context"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 )
-
-// polkitTimeout bounds one authorization check.
-const polkitTimeout = 25 * time.Second
 
 // Authorizer checks polkit actions for D-Bus callers.
 type Authorizer interface {
@@ -30,8 +26,6 @@ type polkitSubject struct {
 // Check calls CheckAuthorization for the caller's bus name, without user
 // interaction, as ppd does.
 func (p Polkit) Check(ctx context.Context, sender dbus.Sender, action string) *dbus.Error {
-	ctx, cancel := context.WithTimeout(ctx, polkitTimeout)
-	defer cancel()
 	subject := polkitSubject{Kind: "system-bus-name", Details: map[string]dbus.Variant{"name": dbus.MakeVariant(string(sender))}}
 	// The reply is one struct, (bba{ss}).
 	var result struct {

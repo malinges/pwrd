@@ -15,7 +15,9 @@ Change it with
 .BR "pwrctl config edit" ,
 which validates the text and saves it as written, comments included, then
 applies it at once. pwrd does not watch the file: a hand edit takes effect at
-the next start, and pwrd refuses to start if the file is invalid. pwrd itself
+the next start, and pwrd refuses to start if the file is invalid. Until then,
+pwrd refuses to change the configuration, so that it never overwrites the edit.
+pwrd itself
 rewrites the file in canonical form, without comments, when a setting is
 changed through D-Bus (for example
 .BR "powerprofilesctl configure-battery-aware" ).
@@ -87,7 +89,6 @@ or
 .TP
 .B epp
 The energy_performance_preference:
-.BR """default""" ,
 .BR """performance""" ,
 .BR """balance_performance""" ,
 .B """balance_power"""

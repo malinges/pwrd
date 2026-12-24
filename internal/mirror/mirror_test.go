@@ -17,7 +17,7 @@ import (
 	"github.com/malinges/pwrd/internal/bus"
 	"github.com/malinges/pwrd/internal/bus/bustest"
 	"github.com/malinges/pwrd/internal/core"
-	"github.com/malinges/pwrd/internal/dbusapi"
+	"github.com/malinges/pwrd/internal/dbusapi/dbusapitest"
 	"github.com/malinges/pwrd/internal/engine/enginetest"
 )
 
@@ -139,36 +139,31 @@ func profileNames(v any) []string {
 func TestIntrospection(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
 	for _, legacy := range []bool{false, true} {
-		var data string
-		if err := e.obj(legacy).Call("org.freedesktop.DBus.Introspectable.Introspect", 0).Store(&data); err != nil {
-			t.Fatal(err)
+		dbusapitest.CheckServed(t, e.obj(legacy), ifaceOf(legacy))
+	}
+}
+
+// Losing the bus ends Run with an error, so that the daemon exits and is
+// restarted.
+func TestBusLost(t *testing.T) {
+	addr := bustest.Start(t)
+	rig := enginetest.New(t, core.Balanced, core.SlimTip, core.Memory{})
+	rig.Start()
+	server := bustest.Connect(t, addr)
+	m, err := Export(server, rig.Engine, bus.Polkit{Conn: server}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.Run(t.Context(), rig.Feed) }()
+	server.Close()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Run returned no error")
 		}
-		node, err := dbusapi.Parse(data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		i := slices.IndexFunc(node.Interfaces, func(i dbusapi.Iface) bool { return i.Name == ifaceOf(legacy) })
-		if i < 0 {
-			t.Fatalf("%s not introspected", ifaceOf(legacy))
-		}
-		if want := dbusapi.Contract(ifaceOf(legacy)); !reflect.DeepEqual(node.Interfaces[i], want) {
-			t.Errorf("%s introspection differs from the contract", ifaceOf(legacy))
-		}
-		// What is actually served matches the contract too.
-		var all map[string]dbus.Variant
-		if err := e.obj(legacy).Call("org.freedesktop.DBus.Properties.GetAll", 0, ifaceOf(legacy)).Store(&all); err != nil {
-			t.Fatal(err)
-		}
-		contract := dbusapi.Contract(ifaceOf(legacy))
-		if len(all) != len(contract.Properties) {
-			t.Errorf("%s serves %d properties, contract has %d", ifaceOf(legacy), len(all), len(contract.Properties))
-		}
-		for _, p := range contract.Properties {
-			v, ok := all[p.Name]
-			if !ok || v.Signature().String() != p.Type {
-				t.Errorf("%s.%s: served %v, contract type %s", ifaceOf(legacy), p.Name, v.Signature(), p.Type)
-			}
-		}
+	case <-time.After(5 * time.Second):
+		t.Error("Run still waiting")
 	}
 }
 

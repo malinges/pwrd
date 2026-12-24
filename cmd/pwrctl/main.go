@@ -42,13 +42,21 @@ commands:
 `
 
 func main() {
+	cmd, err := parseCommand(os.Args[1:])
+	if err != nil {
+		fail(err)
+	}
+	if cmd == nil {
+		fmt.Print(usage)
+		return
+	}
 	conn, err := dbus.ConnectSystemBus()
 	if err != nil {
 		fail(err)
 	}
 	defer conn.Close()
 	c := client{conn: conn, obj: conn.Object(api.Name, api.Path), stdin: bufio.NewReader(os.Stdin), stdout: os.Stdout, stderr: os.Stderr}
-	if err := c.run(os.Args[1:]); err != nil {
+	if err := cmd(c); err != nil {
 		fail(err)
 	}
 }
@@ -76,42 +84,39 @@ type client struct {
 	notifier func() error
 }
 
-func (c client) run(args []string) error {
+// parseCommand returns what to run for args; nil means to print the usage,
+// which needs no bus.
+func parseCommand(args []string) (func(client) error, error) {
 	if len(args) == 0 {
-		return c.status()
+		return client.status, nil
 	}
 	switch cmd, rest := args[0], args[1:]; {
 	case cmd == "notify" && len(rest) == 0:
-		return c.notify()
+		return client.notify, nil
 	case cmd == "help" && len(rest) == 0:
-		_, err := fmt.Fprint(c.stdout, usage)
-		return err
+		return nil, nil
 	case cmd == "status" && len(rest) == 0:
-		return c.status()
+		return client.status, nil
 	case cmd == "set" && len(rest) == 1:
-		return c.call("SetProfile", rest[0]).Err
+		return func(c client) error { return c.call("SetProfile", rest[0]).Err }, nil
 	case cmd == "override" && len(rest) == 0:
-		return c.showOverride()
+		return client.showOverride, nil
 	case cmd == "override" && len(rest) == 1 && rest[0] == "clear":
-		return c.call("ClearOverride").Err
-	case cmd == "override" && len(rest) > 0:
+		return func(c client) error { return c.call("ClearOverride").Err }, nil
+	case cmd == "override":
 		settings, err := parseOverride(rest)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return c.call("SetOverride", settings).Err
+		return func(c client) error { return c.call("SetOverride", settings).Err }, nil
 	case cmd == "config" && len(rest) == 0:
-		text, _, err := c.getConfig()
-		if err == nil {
-			fmt.Fprint(c.stdout, text)
-		}
-		return err
+		return client.showConfig, nil
 	case cmd == "config" && len(rest) == 1 && rest[0] == "resolve":
-		return c.showResolved()
+		return client.showResolved, nil
 	case cmd == "config" && len(rest) == 1 && rest[0] == "edit":
-		return c.editConfig()
+		return client.editConfig, nil
 	}
-	return errUsage
+	return nil, errUsage
 }
 
 func (c client) call(method string, args ...any) *dbus.Call {
@@ -228,6 +233,15 @@ func (c client) getConfig() (text, rev string, err error) {
 	return text, rev, err
 }
 
+func (c client) showConfig() error {
+	text, _, err := c.getConfig()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprint(c.stdout, text)
+	return err
+}
+
 // showResolved parses the daemon's config with the daemon's own code, so it
 // resolves exactly as pwrd does.
 func (c client) showResolved() error {
@@ -275,12 +289,16 @@ func (c client) editConfig() error {
 		}
 		err = c.call("ReplaceConfig", string(edited), rev).Err
 		var de dbus.Error
-		if err == nil || !errors.As(err, &de) || de.Name != api.ErrInvalidConfig {
-			if err != nil {
-				return fmt.Errorf("%w (your edit is in %s)", err, path)
-			}
+		errors.As(err, &de)
+		switch {
+		case err == nil:
 			os.Remove(path)
 			return nil
+		case de.Name == api.ErrNotApplied:
+			os.Remove(path)
+			return fmt.Errorf("config saved: %w", err)
+		case de.Name != api.ErrInvalidConfig:
+			return fmt.Errorf("%w (your edit is in %s)", err, path)
 		}
 		fmt.Fprintf(c.stderr, "pwrctl: the config is invalid:\n%s\n", strings.Join(errorBody(de), "\n"))
 		if !c.confirm("Edit again? [Y/n] ") {

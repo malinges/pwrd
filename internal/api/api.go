@@ -9,10 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
-	"github.com/godbus/dbus/v5/introspect"
 
 	"github.com/malinges/pwrd/internal/bus"
 	"github.com/malinges/pwrd/internal/core"
@@ -28,7 +29,10 @@ const (
 
 	ErrInvalidConfig = Iface + ".Error.InvalidConfig"
 	ErrStaleRevision = Iface + ".Error.StaleRevision"
-	ErrUnavailable   = Iface + ".Error.Unavailable"
+	// ErrNotSaved: nothing changed. ErrNotApplied: the change is kept, and
+	// applying it is retried.
+	ErrNotSaved   = Iface + ".Error.NotSaved"
+	ErrNotApplied = Iface + ".Error.NotApplied"
 
 	actionPrefix = "io.github.malinges.Pwrd."
 )
@@ -55,30 +59,13 @@ type API struct {
 func Export(conn *dbus.Conn, eng Engine, auth bus.Authorizer, log *slog.Logger) (*API, error) {
 	a := &API{conn: conn, eng: eng, auth: auth, log: log, props: properties()}
 	props := &bus.Properties[engine.Status]{
-		Snapshot: a.status,
+		Snapshot: eng.Status,
 		Ifaces:   map[string]bus.Interface[engine.Status]{Iface: a.props},
 	}
-	for _, e := range []struct {
-		v     any
-		iface string
-	}{
-		{methods{a}, Iface},
-		{props, "org.freedesktop.DBus.Properties"},
-		{introspect.Introspectable(dbusapi.NodeXML(Iface)), "org.freedesktop.DBus.Introspectable"},
-	} {
-		if err := conn.Export(e.v, Path, e.iface); err != nil {
-			return nil, err
-		}
+	if err := bus.Export(conn, Path, Iface, methods{a}, props); err != nil {
+		return nil, err
 	}
 	return a, nil
-}
-
-func (a *API) status() (engine.Status, *dbus.Error) {
-	st, err := a.eng.Status(context.Background())
-	if err != nil {
-		return st, bus.Errorf(bus.ErrFailed, "%v", err)
-	}
-	return st, nil
 }
 
 // Run emits PropertiesChanged as the engine's status changes, until ctx is done.
@@ -114,7 +101,7 @@ func properties() bus.Interface[engine.Status] {
 		"PowerSourceDetectionReason": get(func(st engine.Status) any { return st.Power.Reason.String() }),
 		"AdapterWatts":               get(func(st engine.Status) any { return st.Power.AdapterWatts }),
 		"GpuPowerLevel":              get(func(st engine.Status) any { return uint32(st.Power.GPULevel) }),
-		"Cpu":                        get(func(st engine.Status) any { return patchDict(settingsPatch(st.Desired.CPU)) }),
+		"Cpu":                        get(func(st engine.Status) any { return patchDict(st.Desired.CPU.Patch()) }),
 		"Override":                   get(func(st engine.Status) any { return patchDict(st.Override) }),
 		"OverrideActive":             get(func(st engine.Status) any { return st.Desired.OverrideApplied }),
 		"Holds":                      get(holdsValue),
@@ -143,10 +130,6 @@ func holdsValue(st engine.Status) any {
 	return out
 }
 
-func settingsPatch(s core.CPUSettings) core.CPUPatch {
-	return core.CPUPatch{Governor: &s.Governor, EPP: &s.EPP, Boost: &s.Boost, MinFreq: &s.MinFreq, MaxFreq: &s.MaxFreq}
-}
-
 // patchDict renders CPU settings with the contract's keys.
 func patchDict(p core.CPUPatch) map[string]dbus.Variant {
 	out := map[string]dbus.Variant{}
@@ -173,7 +156,8 @@ func patchDict(p core.CPUPatch) map[string]dbus.Variant {
 func parsePatch(d map[string]dbus.Variant) (core.CPUPatch, error) {
 	var p core.CPUPatch
 	var errs []error
-	for key, v := range d {
+	for _, key := range slices.Sorted(maps.Keys(d)) {
+		v := d[key]
 		var err error
 		switch key {
 		case "governor":
@@ -216,64 +200,78 @@ func dbusError(err error) *dbus.Error {
 		return bus.Errorf(ErrStaleRevision, "%v", err)
 	case errors.Is(err, engine.ErrInvalidConfig), errors.Is(err, core.ErrInvalid):
 		return bus.Errorf(ErrInvalidConfig, "%v", err)
+	case errors.Is(err, engine.ErrNotSaved):
+		return bus.Errorf(ErrNotSaved, "%v", err)
+	case errors.Is(err, engine.ErrNotApplied):
+		return bus.Errorf(ErrNotApplied, "%v", err)
 	default:
-		return bus.Errorf(ErrUnavailable, "%v", err)
+		return bus.Errorf(bus.ErrFailed, "%v", err)
 	}
 }
 
 type methods struct{ a *API }
 
-func (m methods) check(sender dbus.Sender, action string) *dbus.Error {
-	return m.a.auth.Check(context.Background(), sender, actionPrefix+action)
+func (m methods) check(ctx context.Context, sender dbus.Sender, action string) *dbus.Error {
+	return m.a.auth.Check(ctx, sender, actionPrefix+action)
 }
 
 // SetProfile makes a manual selection.
 func (m methods) SetProfile(sender dbus.Sender, name string) *dbus.Error {
-	if err := m.check(sender, "set-profile"); err != nil {
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	if err := m.check(ctx, sender, "set-profile"); err != nil {
 		return err
 	}
 	p, err := core.ParseProfile(name)
 	if err != nil {
 		return bus.Errorf(bus.ErrInvalidArgs, "%v", err)
 	}
-	return dbusError(m.a.eng.SetProfile(context.Background(), p))
+	return dbusError(m.a.eng.SetProfile(ctx, p))
 }
 
 // SetOverride sets temporary CPU settings.
 func (m methods) SetOverride(sender dbus.Sender, settings map[string]dbus.Variant) *dbus.Error {
-	if err := m.check(sender, "override"); err != nil {
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	if err := m.check(ctx, sender, "override"); err != nil {
 		return err
 	}
 	p, err := parsePatch(settings)
 	if err != nil {
 		return bus.Errorf(bus.ErrInvalidArgs, "%s", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
-	return dbusError(m.a.eng.SetOverride(context.Background(), p))
+	return dbusError(m.a.eng.SetOverride(ctx, p))
 }
 
 // ClearOverride removes the override.
 func (m methods) ClearOverride(sender dbus.Sender) *dbus.Error {
-	if err := m.check(sender, "override"); err != nil {
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	if err := m.check(ctx, sender, "override"); err != nil {
 		return err
 	}
-	return dbusError(m.a.eng.ClearOverride(context.Background()))
+	return dbusError(m.a.eng.ClearOverride(ctx))
 }
 
 // GetConfig returns the config text and its revision. It needs no
 // authorization: the file is world-readable anyway.
 func (m methods) GetConfig() (string, string, *dbus.Error) {
-	st, err := m.a.status()
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	st, err := m.a.eng.Status(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", dbusError(err)
 	}
 	return string(st.ConfigText), st.Revision, nil
 }
 
 // ReplaceConfig validates, saves and applies a new config.
 func (m methods) ReplaceConfig(sender dbus.Sender, text, expected string) (string, *dbus.Error) {
-	if err := m.check(sender, "configure"); err != nil {
+	ctx, cancel := bus.CallContext()
+	defer cancel()
+	if err := m.check(ctx, sender, "configure"); err != nil {
 		return "", err
 	}
-	rev, err := m.a.eng.ReplaceConfig(context.Background(), []byte(text), expected)
+	rev, err := m.a.eng.ReplaceConfig(ctx, []byte(text), expected)
 	return rev, dbusError(err)
 }
