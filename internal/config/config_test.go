@@ -223,7 +223,7 @@ max_freq = "max"               # from default
 
 var (
 	genGovernor = rapid.SampledFrom([]core.Governor{core.Powersave, core.GovernorPerformance})
-	genEPP      = rapid.SampledFrom([]core.EPP{core.EPPDefault, core.EPPPerformance, core.EPPBalancePerformance, core.EPPBalancePower, core.EPPPower})
+	genEPP      = rapid.SampledFrom([]core.EPP{core.EPPPerformance, core.EPPBalancePerformance, core.EPPBalancePower, core.EPPPower})
 	genMinFreq  = rapid.SampledFrom([]core.MinFreq{core.MinLowest, core.MinLowestNonlinear})
 	genMaxFreq  = rapid.Custom(func(t *rapid.T) core.MaxFreq {
 		if khz := rapid.Uint32().Draw(t, "khz"); khz != 0 {

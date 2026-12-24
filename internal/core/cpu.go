@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // Governor is a cpufreq scaling governor supported by amd-pstate in active mode.
@@ -26,19 +27,19 @@ func ParseGovernor(s string) (Governor, error) {
 	return Governor(v), err
 }
 
-// EPP is an amd-pstate energy_performance_preference.
+// EPP is an amd-pstate energy_performance_preference. The kernel's "default"
+// isn't one: it is stored as a concrete value and never reads back as
+// "default", so it could never be seen as applied.
 type EPP uint8
 
 const (
-	EPPDefault EPP = iota + 1
-	EPPPerformance
+	EPPPerformance EPP = iota + 1
 	EPPBalancePerformance
 	EPPBalancePower
 	EPPPower
 )
 
 var eppNames = [...]string{
-	EPPDefault:            "default",
 	EPPPerformance:        "performance",
 	EPPBalancePerformance: "balance_performance",
 	EPPBalancePower:       "balance_power",
@@ -111,7 +112,7 @@ func ParseMaxFreq(s string) (MaxFreq, error) {
 }
 
 // CPUSettings is the full set of CPU settings pwrd applies to every policy.
-// Build one with NewCPUSettings or through Config; the zero value is invalid.
+// Config and CPUPatch.Apply yield valid ones; the zero value is invalid.
 type CPUSettings struct {
 	Governor Governor
 	EPP      EPP
@@ -135,8 +136,15 @@ func (c CPUSettings) Validate() error {
 	return nil
 }
 
+// Patch returns the patch that sets every setting to c's.
+func (c CPUSettings) Patch() CPUPatch {
+	return CPUPatch{Governor: &c.Governor, EPP: &c.EPP, Boost: &c.Boost, MinFreq: &c.MinFreq, MaxFreq: &c.MaxFreq}
+}
+
+func (c CPUSettings) String() string { return c.Patch().String() }
+
 // CPUPatch is a partial CPUSettings: nil fields keep the underlying value.
-// It is the shape of overrides and of per-source config tables.
+// It is the shape of overrides and of config tables.
 type CPUPatch struct {
 	Governor *Governor
 	EPP      *EPP
@@ -148,6 +156,27 @@ type CPUPatch struct {
 // IsEmpty reports whether the patch changes nothing.
 func (p CPUPatch) IsEmpty() bool {
 	return p.Governor == nil && p.EPP == nil && p.Boost == nil && p.MinFreq == nil && p.MaxFreq == nil
+}
+
+// String lists the settings p sets, as "epp=power boost=false".
+func (p CPUPatch) String() string {
+	var out []string
+	if p.Governor != nil {
+		out = append(out, "governor="+p.Governor.String())
+	}
+	if p.EPP != nil {
+		out = append(out, "epp="+p.EPP.String())
+	}
+	if p.Boost != nil {
+		out = append(out, "boost="+strconv.FormatBool(*p.Boost))
+	}
+	if p.MinFreq != nil {
+		out = append(out, "min_freq="+p.MinFreq.String())
+	}
+	if p.MaxFreq != nil {
+		out = append(out, "max_freq="+p.MaxFreq.String())
+	}
+	return strings.Join(out, " ")
 }
 
 // missing names the settings p leaves unset.

@@ -103,6 +103,16 @@ func TestPatchApply(t *testing.T) {
 	}
 }
 
+func TestSettingsText(t *testing.T) {
+	s := CPUSettings{Governor: Powersave, EPP: EPPPower, Boost: false, MinFreq: MinLowest}
+	if got, want := s.String(), "governor=powersave epp=power boost=false min_freq=lowest max_freq=max"; got != want {
+		t.Errorf("String = %q, want %q", got, want)
+	}
+	if got, err := s.Patch().Apply(CPUSettings{}); err != nil || got != s {
+		t.Errorf("Patch().Apply = %v, %v", got, err)
+	}
+}
+
 func TestMemory(t *testing.T) {
 	var m Memory
 	if _, ok := m.Get(Battery); ok {
@@ -123,7 +133,7 @@ func TestCPUEnumsText(t *testing.T) {
 			t.Errorf("ParseGovernor(%q) = %v, %v", g, got, err)
 		}
 	}
-	for _, e := range []EPP{EPPDefault, EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower} {
+	for _, e := range []EPP{EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower} {
 		if got, err := ParseEPP(e.String()); err != nil || got != e {
 			t.Errorf("ParseEPP(%q) = %v, %v", e, got, err)
 		}
@@ -137,6 +147,9 @@ func TestCPUEnumsText(t *testing.T) {
 		if _, err := ParseGovernor(bad); err == nil {
 			t.Errorf("ParseGovernor(%q) succeeded", bad)
 		}
+	}
+	if _, err := ParseEPP("default"); err == nil {
+		t.Error("epp default accepted: it never reads back")
 	}
 	if got := EPP(0).String(); got != "EPP(0)" {
 		t.Errorf("zero EPP = %q", got)

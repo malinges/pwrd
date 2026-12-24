@@ -2,7 +2,10 @@
 
 package core
 
-import "fmt"
+import (
+	"cmp"
+	"fmt"
+)
 
 // ProfileScope is the profile a config table applies to: one profile, or
 // DefaultProfile for all of them.
@@ -118,6 +121,10 @@ var TableKeys = func() []TableKey {
 	}
 	return out
 }()
+
+func (k TableKey) compare(o TableKey) int {
+	return cmp.Or(cmp.Compare(k.Profile, o.Profile), cmp.Compare(k.Source, o.Source))
+}
 
 func (k TableKey) valid() bool { return k.Profile.valid() && k.Source < numSourceScopes }
 

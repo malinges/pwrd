@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -47,14 +49,15 @@ type Config struct {
 func NewConfig(batteryAware, rememberProfile bool, tables map[TableKey]CPUPatch) (Config, error) {
 	c := Config{BatteryAware: batteryAware, RememberProfile: rememberProfile, tables: make(map[TableKey]CPUPatch, len(tables))}
 	var errs []error
-	for k, patch := range tables {
+	// In key order, so the errors are too.
+	for _, k := range slices.SortedFunc(maps.Keys(tables), TableKey.compare) {
 		switch {
 		case !k.valid():
 			errs = append(errs, fmt.Errorf("invalid table %d.%d", uint8(k.Profile), uint8(k.Source)))
 		case !k.reachable():
 			errs = append(errs, fmt.Errorf("%s: the firmware never runs %s on %s", k, k.Profile, sourceNamesOf(k.Source.matches())))
 		default:
-			c.tables[k] = patch.clone()
+			c.tables[k] = tables[k].clone()
 		}
 	}
 	if missing := c.tables[TableKey{}].missing(); len(missing) > 0 {

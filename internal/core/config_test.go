@@ -236,6 +236,10 @@ func TestNewConfigRejects(t *testing.T) {
 			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBC): {}}, false,
 			[]string{"max-power.charger.usb-c"},
 		},
+		"several, in order": {
+			map[TableKey]CPUPatch{key(ForProfile(Custom), OnUSBC): {}, key(ForProfile(Performance), OnUSBC): {}, key(ForProfile(Performance), OnBattery): {}}, false,
+			[]string{"performance.battery", "performance.charger.usb-c", "custom.charger.usb-c"},
+		},
 		"invalid key": {
 			map[TableKey]CPUPatch{{Profile: 9}: {}}, false,
 			[]string{"invalid table"},

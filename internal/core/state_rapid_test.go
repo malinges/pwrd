@@ -24,7 +24,7 @@ func genPatch(t *rapid.T, complete bool) CPUPatch {
 		p.Governor = new(rapid.SampledFrom([]Governor{Powersave, GovernorPerformance}).Draw(t, "gov"))
 	}
 	if set("setEPP") {
-		p.EPP = new(rapid.SampledFrom([]EPP{EPPDefault, EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower}).Draw(t, "epp"))
+		p.EPP = new(rapid.SampledFrom([]EPP{EPPPerformance, EPPBalancePerformance, EPPBalancePower, EPPPower}).Draw(t, "epp"))
 	}
 	if set("setBoost") {
 		p.Boost = new(rapid.Bool().Draw(t, "boost"))
@@ -118,7 +118,19 @@ func (m *machine) Observe(t *rapid.T) {
 	m.now = m.now.Add(time.Duration(rapid.IntRange(0, 3000).Draw(t, "ms")) * time.Millisecond)
 	before := m.s
 	s, eff := m.s.Observe(obs, m.now)
+	settled := s.pending == nil
+	if eff.MemoryChanged != (s.Memory() != before.Memory()) {
+		t.Fatalf("MemoryChanged = %v, memory %+v -> %+v", eff.MemoryChanged, before.Memory(), s.Memory())
+	}
+	if eff.MemoryChanged {
+		if want, err := before.Memory().With(s.Source(), obs.Profile); err != nil || s.Memory() != want || !settled {
+			t.Fatalf("remembered %+v for a choice of %s on %s (settled %v)", s.Memory(), obs.Profile, s.Source(), settled)
+		}
+	}
 	if obs.Profile != before.Written() {
+		if s.Selected() != obs.Profile {
+			t.Fatalf("chose %s, selected %s", obs.Profile, s.Selected())
+		}
 		if len(s.Holds()) != 0 || !s.Override().IsEmpty() || len(eff.Released) != len(before.Holds()) {
 			t.Fatal("manual change kept holds or override")
 		}

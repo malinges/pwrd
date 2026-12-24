@@ -32,4 +32,7 @@ type Hold struct {
 	// Owner is the holder's identity (its unique bus name). The hold is
 	// released when the owner vanishes.
 	Owner string
+	// Interface is the D-Bus interface the hold was taken on, where its
+	// release must be announced.
+	Interface string
 }

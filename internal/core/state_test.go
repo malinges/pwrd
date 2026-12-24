@@ -12,7 +12,7 @@ var t0 = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 func at(sec float64) time.Time { return t0.Add(time.Duration(sec * float64(time.Second))) }
 
-// observe feeds a reading and fails the test on unexpected effects.
+// settle feeds a reading until its source counts.
 func settle(t *testing.T, s State, obs Observation, start float64) State {
 	t.Helper()
 	s, eff := s.Observe(obs, at(start))
@@ -128,6 +128,45 @@ func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
 	_, eff = s.Observe(Observation{Profile: Custom, Source: SlimTip}, at(1))
 	if eff.MemoryChanged {
 		t.Error("choice during source transition remembered")
+	}
+}
+
+// A choice seen in the same reading as a source change is made mid-transition:
+// it is remembered for neither source.
+func TestChoiceInSameReadingAsSourceChange(t *testing.T) {
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Performance, Source: SlimTip})
+	s, eff := s.Observe(Observation{Profile: LowPower, Source: Battery}, at(0))
+	if eff.MemoryChanged || s.Memory() != (Memory{}) {
+		t.Errorf("remembered: %+v", s.Memory())
+	}
+	// Back on the settled source in the same reading as a choice: it counts.
+	s, eff = s.Observe(Observation{Profile: Performance, Source: SlimTip}, at(1))
+	if p, _ := s.Memory().Get(SlimTip); !eff.MemoryChanged || p != Performance {
+		t.Errorf("choice on the settled source not remembered: %v", p)
+	}
+}
+
+// A choice made during the debounce outranks the new source's memory.
+func TestChoiceDuringDebounceWins(t *testing.T) {
+	mem, _ := Memory{}.With(Battery, Balanced)
+	mem, _ = mem.With(USBC, Balanced)
+	start := Start(ppdConfig(), mem, Observation{Profile: Performance, Source: SlimTip})
+	pending, _ := start.Observe(Observation{Profile: Performance, Source: Battery}, at(0))
+	chosen, _ := pending.Observe(Observation{Profile: LowPower, Source: Battery}, at(1))
+
+	s, _ := chosen.Observe(Observation{Profile: LowPower, Source: Battery}, at(2))
+	if s.Source() != Battery || s.Desired().Profile != LowPower || s.Memory() != mem {
+		t.Errorf("on %s: %s, memory %+v", s.Source(), s.Desired().Profile, s.Memory())
+	}
+	// It still wins if the reading moves on before settling.
+	s = settle(t, chosen, Observation{Profile: LowPower, Source: USBC}, 1.5)
+	if got := s.Desired().Profile; got != LowPower {
+		t.Errorf("after a second reading: %s", got)
+	}
+	// The state it was derived from is unchanged: without a choice, memory applies.
+	s, _ = pending.Observe(Observation{Profile: Performance, Source: Battery}, at(2))
+	if got := s.Desired().Profile; got != Balanced {
+		t.Errorf("without a choice: %s, want the remembered balanced", got)
 	}
 }
 

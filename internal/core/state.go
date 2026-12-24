@@ -56,17 +56,6 @@ type Effects struct {
 	WakeAt time.Time
 }
 
-func (e *Effects) merge(o Effects) {
-	e.Released = append(e.Released, o.Released...)
-	e.MemoryChanged = e.MemoryChanged || o.MemoryChanged
-	if o.OverrideDropped != nil {
-		e.OverrideDropped = o.OverrideDropped
-	}
-	if !o.WakeAt.IsZero() {
-		e.WakeAt = o.WakeAt
-	}
-}
-
 // Desired is what the shell must make true.
 type Desired struct {
 	// Profile is the value the profile file must hold: the effective hold's
@@ -80,9 +69,13 @@ type Desired struct {
 	OverrideApplied bool
 }
 
+// pending is a power reading waiting out the debounce.
 type pending struct {
 	power power
 	since time.Time
+	// chosen: a manual choice was made since the reading left the settled
+	// one. It outranks the profile remembered for the new source.
+	chosen bool
 }
 
 // State is everything pwrd decides from. It is a value: every method returns
@@ -125,41 +118,45 @@ func Start(cfg Config, mem Memory, obs Observation) State {
 
 // Observe folds in a new reading taken at now.
 //
+// A power reading that differs from the current one counts once it has been
+// stable for SourceDebounce. If the source changed, the override is cleared,
+// and the profile remembered for the new source, if any, becomes the
+// selection, unless the user chose one during the debounce. A change of the
+// refused charger alone changes nothing else.
+//
 // A profile file value other than the one pwrd knows is a manual change (the
 // firmware never writes the file): it becomes the selection, releases every
-// hold and clears the override. A power reading that differs from the
-// current one counts once it has been stable for SourceDebounce. If the
-// source changed, the profile remembered for the new source, if any, then
-// becomes the selection and the override is cleared; a change of the refused
-// charger alone changes nothing else.
+// hold and clears the override. It is folded in after the power reading,
+// which says what source the choice was made on.
 func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
-	var eff Effects
-	if obs.Profile != s.written {
-		s.written = obs.Profile
-		var e Effects
-		s, e = s.manual(obs.Profile)
-		eff.merge(e)
-	}
-
+	var wakeAt time.Time
 	switch reading := obs.power(); {
 	case reading == (power{s.source, s.refused}):
 		s.pending = nil
 	case s.pending == nil || s.pending.power != reading:
-		s.pending = &pending{power: reading, since: now}
-		eff.WakeAt = now.Add(SourceDebounce)
+		s.pending = &pending{power: reading, since: now, chosen: s.pending != nil && s.pending.chosen}
+		wakeAt = now.Add(SourceDebounce)
 	case now.Sub(s.pending.since) >= SourceDebounce:
+		chosen := s.pending.chosen
 		s.pending = nil
 		s.refused = reading.refused
 		if reading.source != s.source {
 			s.source = reading.source
 			s.override = CPUPatch{}
-			if p, ok := s.memory.Get(s.source); ok && s.config.RememberProfile {
+			if p, ok := s.memory.Get(s.source); ok && s.config.RememberProfile && !chosen {
 				s.selected = p
 			}
 		}
 	default:
-		eff.WakeAt = s.pending.since.Add(SourceDebounce)
+		wakeAt = s.pending.since.Add(SourceDebounce)
 	}
+
+	var eff Effects
+	if obs.Profile != s.written {
+		s.written = obs.Profile
+		s, eff = s.manual(obs.Profile)
+	}
+	eff.WakeAt = wakeAt
 	return s, eff
 }
 
@@ -181,7 +178,11 @@ func (s State) manual(p Profile) (State, Effects) {
 	s, eff.Released = s.releaseAll()
 	// Remember only a choice made on a settled source, and only a mode that
 	// source runs: a choice made mid-transition belongs to neither source.
-	if s.pending == nil && s.config.RememberProfile && s.source.Allows(p) {
+	if s.pending != nil {
+		pend := *s.pending // copied: older States share it
+		pend.chosen = true
+		s.pending = &pend
+	} else if s.config.RememberProfile && s.source.Allows(p) {
 		if old, _ := s.memory.Get(s.source); old != p {
 			s.memory, _ = s.memory.With(s.source, p)
 			eff.MemoryChanged = true
