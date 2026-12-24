@@ -118,10 +118,12 @@ func (m *Mirror) Run(ctx context.Context, feed *engine.Feed) error {
 			m.released(released)
 			for _, o := range m.objects {
 				now := o.props.Values(st)
+				// A change not sent stays in the next one.
 				if err := bus.EmitChanged(m.conn, o.path, o.iface, bus.Changed(o.last, now)); err != nil {
 					m.log.Warn("PropertiesChanged not sent", "path", o.path, "err", err)
+				} else {
+					o.last = now
 				}
-				o.last = now
 			}
 		}
 	}

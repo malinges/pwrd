@@ -90,10 +90,12 @@ func (a *API) Run(ctx context.Context, feed *engine.Feed) error {
 		case <-feed.C():
 			st, _ := feed.Take()
 			now := a.props.Values(st)
+			// A change not sent stays in the next one.
 			if err := bus.EmitChanged(a.conn, Path, Iface, bus.Changed(last, now)); err != nil {
 				a.log.Warn("PropertiesChanged not sent", "err", err)
+			} else {
+				last = now
 			}
-			last = now
 		}
 	}
 }
