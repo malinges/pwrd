@@ -101,7 +101,7 @@ func diagnose(f facts) []finding {
 	switch u := f.pwrd; {
 	case u.err != nil:
 		add(levelFail, "%s: can't ask systemd: %v", pwrdUnit, u.err)
-	case u.fileState != "enabled":
+	case !enabled(u.fileState):
 		add(levelFail, "%s is %s, not enabled: sudo systemctl enable --now %s", pwrdUnit, u.fileState, pwrdUnit)
 	default:
 		add(levelOK, "%s is enabled", pwrdUnit)
@@ -119,7 +119,7 @@ func diagnose(f facts) []finding {
 	switch u := f.notify; {
 	case u.err != nil:
 		add(levelWarn, "%s (user): can't ask systemd: %v", notifyUnit, u.err)
-	case u.fileState != "enabled" || u.active != "active":
+	case !enabled(u.fileState) || u.active != "active":
 		add(levelWarn, "%s (user) is %s and %s, so refused chargers and degraded detection go unnoticed: systemctl --user enable --now %s", notifyUnit, u.fileState, u.active, notifyUnit)
 	default:
 		add(levelOK, "%s (user) is enabled and running", notifyUnit)
@@ -154,6 +154,12 @@ func diagnose(f facts) []finding {
 		}
 	}
 	return out
+}
+
+// enabled reports whether a UnitFileState starts the unit at boot or login;
+// "enabled-runtime" does until the next reboot.
+func enabled(fileState string) bool {
+	return fileState == "enabled" || fileState == "enabled-runtime"
 }
 
 // diagnosePwrd judges what a running pwrd reports.

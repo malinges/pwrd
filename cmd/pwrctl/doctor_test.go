@@ -89,6 +89,7 @@ func TestDiagnose(t *testing.T) {
 			[]string{"FAIL: power-profiles-daemon isn't installed", "warn: powerprofilesctl isn't installed"}},
 		{"systemd unreachable", func(f *facts) { f.ppd.err = errors.New("no systemd") },
 			[]string{"FAIL: power-profiles-daemon.service: can't ask systemd: no systemd"}},
+		{"enabled until reboot", func(f *facts) { f.pwrd.fileState, f.notify.fileState = "enabled-runtime", "enabled-runtime" }, nil},
 		{"pwrd disabled", func(f *facts) { f.pwrd.fileState = "disabled" },
 			[]string{"FAIL: pwrd.service is disabled, not enabled"}},
 		{"pwrd down", down, []string{"FAIL: pwrd.service is failed (result: exit-code); see journalctl -u pwrd",
