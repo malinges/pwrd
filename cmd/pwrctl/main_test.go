@@ -166,3 +166,17 @@ func TestConfigEditUnchanged(t *testing.T) {
 		t.Error("saved")
 	}
 }
+
+func TestStatusChargerRefused(t *testing.T) {
+	c, _, _ := setup(t, "")
+	props, err := c.props()
+	if err != nil {
+		t.Fatal(err)
+	}
+	props["PowerSource"], props["ChargerRefused"] = dbus.MakeVariant("battery"), dbus.MakeVariant(true)
+	var out strings.Builder
+	writeStatus(&out, props)
+	if want := "source:    battery, charger refused as too weak (detected by ec)"; !strings.Contains(out.String(), want) {
+		t.Errorf("status lacks %q:\n%s", want, out.String())
+	}
+}

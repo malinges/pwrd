@@ -109,6 +109,7 @@ func properties() bus.Interface[engine.Status] {
 		"SelectedProfile":            get(func(st engine.Status) any { return st.Selected.String() }),
 		"AvailableProfiles":          get(func(st engine.Status) any { return profileNames(st.Available) }),
 		"PowerSource":                get(func(st engine.Status) any { return st.Source.String() }),
+		"ChargerRefused":             get(func(st engine.Status) any { return st.ChargerRefused }),
 		"PowerSourceDetection":       get(func(st engine.Status) any { return st.Power.Detection.String() }),
 		"PowerSourceDetectionReason": get(func(st engine.Status) any { return st.Power.Reason.String() }),
 		"AdapterWatts":               get(func(st engine.Status) any { return st.Power.AdapterWatts }),

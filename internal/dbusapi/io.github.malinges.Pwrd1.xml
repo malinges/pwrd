@@ -7,7 +7,7 @@
   This file is the contract: the daemon must export exactly these members.
 
   Profiles are platform profile names: low-power, balanced, performance, max-power, custom.
-  Power sources: battery, usb-c, usb-c-refused (connected but refused by the firmware), slim-tip.
+  Power sources: battery, usb-c, slim-tip.
 
   CPU settings dictionaries (a{sv}) use these keys:
     governor  s  "powersave" or "performance"
@@ -56,6 +56,9 @@
     <!-- Profiles the current source lets the firmware run. -->
     <property type="as" name="AvailableProfiles" access="read"/>
     <property type="s" name="PowerSource" access="read"/>
+    <!-- On battery: a charger is plugged in but the firmware refused it as too weak.
+         Debounced like PowerSource; PropertiesChanged announces it. -->
+    <property type="b" name="ChargerRefused" access="read"/>
     <!-- "ec" or "fallback". -->
     <property type="s" name="PowerSourceDetection" access="read"/>
     <!-- "ok", "module-not-loaded", "debugfs-unavailable", "lockdown", "dmi-mismatch", "dsdt-changed" or "read-error". -->

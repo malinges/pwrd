@@ -18,13 +18,13 @@ func TestExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := m.Get(core.TierBattery); p != core.LowPower {
+	if p, _ := m.Get(core.Battery); p != core.LowPower {
 		t.Errorf("battery = %v", p)
 	}
-	if p, _ := m.Get(core.TierSlimTip); p != core.Performance {
+	if p, _ := m.Get(core.SlimTip); p != core.Performance {
 		t.Errorf("slim-tip = %v", p)
 	}
-	if _, ok := m.Get(core.TierUSBC); ok {
+	if _, ok := m.Get(core.USBC); ok {
 		t.Error("usb-c remembered")
 	}
 	again, err := Parse(Format(m))
@@ -38,7 +38,7 @@ func TestParseErrors(t *testing.T) {
 		"no version":    "[remembered]\n",
 		"bad version":   "version = 7\n",
 		"unknown key":   "version = 1\nlast = \"balanced\"\n",
-		"bad tier":      "version = 1\n[remembered]\nac = \"balanced\"\n",
+		"bad source":    "version = 1\n[remembered]\nac = \"balanced\"\n",
 		"bad profile":   "version = 1\n[remembered]\nbattery = \"turbo\"\n",
 		"not allowed":   "version = 1\n[remembered]\nusb-c = \"performance\"\n",
 		"usb-c-refused": "version = 1\n[remembered]\nusb-c-refused = \"balanced\"\n",

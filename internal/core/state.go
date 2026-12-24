@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// SourceDebounce is how long a new power source reading must stay unchanged
-// before it counts. USB-C takes about 1 s to bring both signals up.
+// SourceDebounce is how long a new power reading (source and refused
+// charger) must stay unchanged before it counts. USB-C takes about 1 s to
+// bring both signals up.
 const SourceDebounce = 2 * time.Second
 
 // Observation is one reading of the inputs.
@@ -20,7 +21,19 @@ type Observation struct {
 	Profile Profile
 	// Source is the power source as read, before debouncing.
 	Source Source
+	// ChargerRefused: a charger is plugged in but the firmware refused it
+	// as too weak, so Source is Battery. It changes nothing pwrd decides;
+	// it is reported so the user can be told.
+	ChargerRefused bool
 }
+
+// power is the part of an observation that is debounced.
+type power struct {
+	source  Source
+	refused bool
+}
+
+func (o Observation) power() power { return power{o.Source, o.ChargerRefused} }
 
 // Released is a hold that a transition removed.
 type Released struct {
@@ -68,8 +81,8 @@ type Desired struct {
 }
 
 type pending struct {
-	source Source
-	since  time.Time
+	power power
+	since time.Time
 }
 
 // State is everything pwrd decides from. It is a value: every method returns
@@ -83,9 +96,10 @@ type State struct {
 	// written is the value known to be in the profile file: last observed,
 	// or last written successfully.
 	written Profile
-	// source is the debounced power source; pending is a different reading
-	// waiting out the debounce.
+	// source and refused are the debounced power reading; pending is a
+	// different reading waiting out the debounce.
 	source  Source
+	refused bool
 	pending *pending
 
 	holds      map[Cookie]Hold
@@ -102,8 +116,8 @@ var ErrInvalid = errors.New("invalid argument")
 // on and a profile is remembered for the source, it becomes the selection;
 // otherwise the firmware's current mode is kept.
 func Start(cfg Config, mem Memory, obs Observation) State {
-	s := State{config: cfg, memory: mem, selected: obs.Profile, written: obs.Profile, source: obs.Source}
-	if p, ok := mem.Get(obs.Source.Tier()); ok && cfg.RememberProfile {
+	s := State{config: cfg, memory: mem, selected: obs.Profile, written: obs.Profile, source: obs.Source, refused: obs.ChargerRefused}
+	if p, ok := mem.Get(obs.Source); ok && cfg.RememberProfile {
 		s.selected = p
 	}
 	return s
@@ -113,10 +127,11 @@ func Start(cfg Config, mem Memory, obs Observation) State {
 //
 // A profile file value other than the one pwrd knows is a manual change (the
 // firmware never writes the file): it becomes the selection, releases every
-// hold and clears the override. A source reading that differs from the
-// current source counts once it has been stable for SourceDebounce; then the
-// profile remembered for the new source, if any, becomes the selection and the
-// override is cleared.
+// hold and clears the override. A power reading that differs from the
+// current one counts once it has been stable for SourceDebounce. If the
+// source changed, the profile remembered for the new source, if any, then
+// becomes the selection and the override is cleared; a change of the refused
+// charger alone changes nothing else.
 func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	var eff Effects
 	if obs.Profile != s.written {
@@ -126,18 +141,21 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 		eff.merge(e)
 	}
 
-	switch {
-	case obs.Source == s.source:
+	switch reading := obs.power(); {
+	case reading == (power{s.source, s.refused}):
 		s.pending = nil
-	case s.pending == nil || s.pending.source != obs.Source:
-		s.pending = &pending{source: obs.Source, since: now}
+	case s.pending == nil || s.pending.power != reading:
+		s.pending = &pending{power: reading, since: now}
 		eff.WakeAt = now.Add(SourceDebounce)
 	case now.Sub(s.pending.since) >= SourceDebounce:
 		s.pending = nil
-		s.source = obs.Source
-		s.override = CPUPatch{}
-		if p, ok := s.memory.Get(s.source.Tier()); ok && s.config.RememberProfile {
-			s.selected = p
+		s.refused = reading.refused
+		if reading.source != s.source {
+			s.source = reading.source
+			s.override = CPUPatch{}
+			if p, ok := s.memory.Get(s.source); ok && s.config.RememberProfile {
+				s.selected = p
+			}
 		}
 	default:
 		eff.WakeAt = s.pending.since.Add(SourceDebounce)
@@ -164,8 +182,8 @@ func (s State) manual(p Profile) (State, Effects) {
 	// Remember only a choice made on a settled source, and only a mode that
 	// source runs: a choice made mid-transition belongs to neither source.
 	if s.pending == nil && s.config.RememberProfile && s.source.Allows(p) {
-		if old, _ := s.memory.Get(s.source.Tier()); old != p {
-			s.memory, _ = s.memory.With(s.source.Tier(), p)
+		if old, _ := s.memory.Get(s.source); old != p {
+			s.memory, _ = s.memory.With(s.source, p)
 			eff.MemoryChanged = true
 		}
 	}
@@ -327,12 +345,16 @@ func (s State) Desired() Desired {
 
 // Accessors for status reporting.
 
-func (s State) Config() Config     { return s.config }
-func (s State) Memory() Memory     { return s.memory }
-func (s State) Selected() Profile  { return s.selected }
-func (s State) Written() Profile   { return s.written }
-func (s State) Source() Source     { return s.source }
-func (s State) Override() CPUPatch { return s.override }
+func (s State) Config() Config    { return s.config }
+func (s State) Memory() Memory    { return s.memory }
+func (s State) Selected() Profile { return s.selected }
+func (s State) Written() Profile  { return s.written }
+func (s State) Source() Source    { return s.source }
+
+// ChargerRefused reports, debounced, whether the firmware refused the
+// charger plugged in.
+func (s State) ChargerRefused() bool { return s.refused }
+func (s State) Override() CPUPatch   { return s.override }
 
 // Holds returns the holds by cookie, in cookie order.
 func (s State) Holds() []Released {

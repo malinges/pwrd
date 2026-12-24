@@ -8,11 +8,9 @@ import "fmt"
 type Source uint8
 
 const (
-	// Battery: no charger supplies power.
+	// Battery: no charger supplies power, possibly because the firmware
+	// refused the one plugged in (see Observation.ChargerRefused).
 	Battery Source = iota + 1
-	// USBCRefused: a USB-C charger is connected but too weak, and the firmware
-	// runs on battery. Battery rules apply; it is distinct so status can say why.
-	USBCRefused
 	// USBC: a USB-C charger supplies power, and the slim-tip charger is absent.
 	USBC
 	// SlimTip: the full-power slim-tip charger supplies power, with or without USB-C.
@@ -20,13 +18,12 @@ const (
 )
 
 // Sources lists every source.
-var Sources = [...]Source{Battery, USBCRefused, USBC, SlimTip}
+var Sources = [...]Source{Battery, USBC, SlimTip}
 
 var sourceNames = [...]string{
-	Battery:     "battery",
-	USBCRefused: "usb-c-refused",
-	USBC:        "usb-c",
-	SlimTip:     "slim-tip",
+	Battery: "battery",
+	USBC:    "usb-c",
+	SlimTip: "slim-tip",
 }
 
 func (s Source) String() string {
@@ -73,54 +70,4 @@ func (s Source) Running(written Profile) Profile {
 		return written
 	}
 	return Balanced
-}
-
-// Tier groups sources for profile memory. A refused USB-C charger runs as
-// battery.
-type Tier uint8
-
-const (
-	TierBattery Tier = iota
-	TierUSBC
-	TierSlimTip
-	numTiers
-)
-
-// Tiers lists every tier.
-var Tiers = [...]Tier{TierBattery, TierUSBC, TierSlimTip}
-
-var tierNames = [...]string{TierBattery: "battery", TierUSBC: "usb-c", TierSlimTip: "slim-tip"}
-
-func (t Tier) String() string {
-	if t < numTiers {
-		return tierNames[t]
-	}
-	return fmt.Sprintf("Tier(%d)", uint8(t))
-}
-
-// ParseTier parses a tier name, as the state file spells it.
-func ParseTier(name string) (Tier, error) {
-	for _, t := range Tiers {
-		if tierNames[t] == name {
-			return t, nil
-		}
-	}
-	return 0, fmt.Errorf("unknown tier %q (want battery, usb-c or slim-tip)", name)
-}
-
-// Tier returns the memory tier of this source.
-func (s Source) Tier() Tier {
-	switch s {
-	case USBC:
-		return TierUSBC
-	case SlimTip:
-		return TierSlimTip
-	default:
-		return TierBattery
-	}
-}
-
-// allows reports whether some source of this tier lets the firmware run p.
-func (t Tier) allows(p Profile) bool {
-	return t == TierSlimTip || p == LowPower || p == Balanced
 }

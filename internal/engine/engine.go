@@ -194,7 +194,7 @@ func (e *Engine) read() (core.Observation, error) {
 		}
 	}
 	e.power = pw
-	return core.Observation{Profile: p, Source: pw.Source}, nil
+	return core.Observation{Profile: p, Source: pw.Source, ChargerRefused: pw.ChargerRefused}, nil
 }
 
 // reconcile reads every input, folds it into the state and applies.

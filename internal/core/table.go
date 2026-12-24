@@ -45,9 +45,7 @@ type SourceScope uint8
 
 const (
 	DefaultSource SourceScope = iota
-	// OnBattery matches battery and a refused USB-C charger, which runs on battery.
 	OnBattery
-	OnUSBCRefused
 	// OnCharger matches both chargers that supply power: USB-C and slim-tip.
 	OnCharger
 	OnUSBC
@@ -56,14 +54,13 @@ const (
 )
 
 // SourceScopes lists the named source scopes, DefaultSource excluded, in canonical order.
-var SourceScopes = [...]SourceScope{OnBattery, OnUSBCRefused, OnCharger, OnUSBC, OnSlimTip}
+var SourceScopes = [...]SourceScope{OnBattery, OnCharger, OnUSBC, OnSlimTip}
 
 var sourceScopeNames = [...]string{
-	OnBattery:     "battery",
-	OnUSBCRefused: "usb-c-refused",
-	OnCharger:     "charger",
-	OnUSBC:        "usb-c",
-	OnSlimTip:     "slim-tip",
+	OnBattery: "battery",
+	OnCharger: "charger",
+	OnUSBC:    "usb-c",
+	OnSlimTip: "slim-tip",
 }
 
 func (s SourceScope) String() string {
@@ -82,9 +79,7 @@ func (s SourceScope) matches() []Source {
 	case DefaultSource:
 		return Sources[:]
 	case OnBattery:
-		return []Source{Battery, USBCRefused}
-	case OnUSBCRefused:
-		return []Source{USBCRefused}
+		return []Source{Battery}
 	case OnCharger:
 		return []Source{USBC, SlimTip}
 	case OnUSBC:
@@ -145,8 +140,6 @@ func sourceLevels(s Source) []SourceScope {
 	switch s {
 	case Battery:
 		return []SourceScope{OnBattery, DefaultSource}
-	case USBCRefused:
-		return []SourceScope{OnUSBCRefused, OnBattery, DefaultSource}
 	case USBC:
 		return []SourceScope{OnUSBC, OnCharger, DefaultSource}
 	case SlimTip:

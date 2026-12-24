@@ -17,16 +17,11 @@ func TestChain(t *testing.T) {
 		s    Source
 		want []TableKey
 	}{
-		// The design's worked example.
-		{Balanced, USBCRefused, []TableKey{
-			key(bal, OnUSBCRefused), key(DefaultProfile, OnUSBCRefused),
-			key(bal, OnBattery), key(DefaultProfile, OnBattery),
-			key(bal, DefaultSource), key(DefaultProfile, DefaultSource),
-		}},
 		{Balanced, Battery, []TableKey{
 			key(bal, OnBattery), key(DefaultProfile, OnBattery),
 			key(bal, DefaultSource), key(DefaultProfile, DefaultSource),
 		}},
+		// The design's worked example.
 		{Balanced, USBC, []TableKey{
 			key(bal, OnUSBC), key(DefaultProfile, OnUSBC),
 			key(bal, OnCharger), key(DefaultProfile, OnCharger),
@@ -52,7 +47,7 @@ func TestTableKeyText(t *testing.T) {
 		key(DefaultProfile, DefaultSource):       "default",
 		key(DefaultProfile, OnCharger):           "default.charger",
 		key(ForProfile(Balanced), DefaultSource): "balanced",
-		key(ForProfile(Balanced), OnUSBCRefused): "balanced.usb-c-refused",
+		key(ForProfile(Balanced), OnUSBC):        "balanced.usb-c",
 	} {
 		if got := k.String(); got != want {
 			t.Errorf("%#v.String() = %q, want %q", k, got, want)
@@ -97,10 +92,9 @@ func TestPPDConfig(t *testing.T) {
 	balancedBattery.EPP = EPPBalancePower
 	perf := CPUSettings{Governor: GovernorPerformance, EPP: EPPPerformance, Boost: true, MinFreq: MinLowestNonlinear}
 	want := map[Source]map[Profile]CPUSettings{
-		Battery:     {LowPower: lowPower, Balanced: balancedBattery},
-		USBCRefused: {LowPower: lowPower, Balanced: balancedBattery},
-		USBC:        {LowPower: lowPower, Balanced: balanced},
-		SlimTip:     {LowPower: lowPower, Balanced: balanced, Performance: perf, MaxPower: perf, Custom: perf},
+		Battery: {LowPower: lowPower, Balanced: balancedBattery},
+		USBC:    {LowPower: lowPower, Balanced: balanced},
+		SlimTip: {LowPower: lowPower, Balanced: balanced, Performance: perf, MaxPower: perf, Custom: perf},
 	}
 	c := ppdConfig()
 	for _, s := range Sources {
@@ -126,7 +120,7 @@ func TestPrecedence(t *testing.T) {
 	tables[key(DefaultProfile, OnBattery)] = CPUPatch{Boost: new(false)}
 	tables[key(DefaultProfile, OnCharger)] = CPUPatch{MinFreq: new(MinLowest)}
 	tables[key(bal, DefaultSource)] = CPUPatch{Governor: new(Powersave), EPP: new(EPPBalancePerformance), MaxFreq: new(mf(4_500_000))}
-	tables[key(bal, OnUSBCRefused)] = CPUPatch{EPP: new(EPPPower)}
+	tables[key(bal, OnUSBC)] = CPUPatch{EPP: new(EPPPower)}
 	c, err := NewConfig(true, true, tables)
 	if err != nil {
 		t.Fatal(err)
@@ -137,13 +131,6 @@ func TestPrecedence(t *testing.T) {
 		s    Source
 		want Resolved
 	}{
-		{Balanced, USBCRefused, Resolved{
-			CPU: CPUSettings{Powersave, EPPPower, false, MinLowestNonlinear, mf(4_500_000)},
-			Origins: Origins{
-				Governor: key(bal, DefaultSource), EPP: key(bal, OnUSBCRefused), Boost: key(DefaultProfile, OnBattery),
-				MinFreq: def, MaxFreq: key(bal, DefaultSource),
-			},
-		}},
 		// balanced.battery beats the default.battery level below it, and
 		// default.battery beats the profile's own source-less table.
 		{Balanced, Battery, Resolved{
@@ -161,9 +148,9 @@ func TestPrecedence(t *testing.T) {
 			},
 		}},
 		{Balanced, USBC, Resolved{
-			CPU: CPUSettings{Powersave, EPPBalancePerformance, true, MinLowest, mf(4_500_000)},
+			CPU: CPUSettings{Powersave, EPPPower, true, MinLowest, mf(4_500_000)},
 			Origins: Origins{
-				Governor: key(bal, DefaultSource), EPP: key(bal, DefaultSource), Boost: def,
+				Governor: key(bal, DefaultSource), EPP: key(bal, OnUSBC), Boost: def,
 				MinFreq: key(DefaultProfile, OnCharger), MaxFreq: key(bal, DefaultSource),
 			},
 		}},
@@ -229,9 +216,9 @@ func TestNewConfigRejects(t *testing.T) {
 			map[TableKey]CPUPatch{key(ForProfile(Performance), OnBattery): {Boost: new(false)}}, false,
 			[]string{"performance.battery: the firmware never runs"},
 		},
-		"unreachable refused": {
-			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBCRefused): {}}, false,
-			[]string{"max-power.usb-c-refused"},
+		"unreachable usb-c, empty": {
+			map[TableKey]CPUPatch{key(ForProfile(MaxPower), OnUSBC): {}}, false,
+			[]string{"max-power.usb-c"},
 		},
 		"invalid key": {
 			map[TableKey]CPUPatch{{Profile: 9}: {}}, false,
@@ -247,10 +234,10 @@ func TestNewConfigRejects(t *testing.T) {
 			},
 		},
 		"source table clash": {
-			map[TableKey]CPUPatch{key(DefaultProfile, OnUSBCRefused): {Governor: new(GovernorPerformance)}}, false,
+			map[TableKey]CPUPatch{key(DefaultProfile, OnBattery): {Governor: new(GovernorPerformance)}}, false,
 			[]string{
-				"low-power on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from low-power)",
-				"balanced on usb-c-refused: the performance governor requires epp \"performance\" (governor from default.usb-c-refused, epp from balanced.battery)",
+				"low-power on battery: the performance governor requires epp \"performance\" (governor from default.battery, epp from low-power)",
+				"balanced on battery: the performance governor requires epp \"performance\" (governor from default.battery, epp from balanced.battery)",
 			},
 		},
 		// Valid on slim-tip, which the firmware runs, but invalid in the
@@ -290,7 +277,7 @@ func TestNewConfigRejects(t *testing.T) {
 	reachable := ppdTables()
 	for _, k := range []TableKey{
 		key(DefaultProfile, OnBattery), key(DefaultProfile, OnUSBC),
-		key(ForProfile(MaxPower), OnCharger), key(ForProfile(Balanced), OnUSBCRefused),
+		key(ForProfile(MaxPower), OnCharger), key(ForProfile(Balanced), OnUSBC),
 	} {
 		reachable[k] = CPUPatch{}
 	}

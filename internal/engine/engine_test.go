@@ -49,7 +49,7 @@ func TestStartupSubscribesBeforeReading(t *testing.T) {
 
 func TestStartupAppliesMemory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		mem, _ := core.Memory{}.With(core.TierSlimTip, core.Performance)
+		mem, _ := core.Memory{}.With(core.SlimTip, core.Performance)
 		r := newRig(t, core.Balanced, core.SlimTip, mem)
 		r.Start()
 		if got := r.Profile.Get(); got != core.Performance {
@@ -70,7 +70,7 @@ func TestManualChangeIsRemembered(t *testing.T) {
 		if st.Selected != core.LowPower || st.Desired.CPU.EPP != core.EPPPower {
 			t.Errorf("status = %+v", st)
 		}
-		if p, _ := r.Store.LastMemory().Get(core.TierBattery); p != core.LowPower {
+		if p, _ := r.Store.LastMemory().Get(core.Battery); p != core.LowPower {
 			t.Errorf("memory saved %v", p)
 		}
 		if n := r.Writer.Writes(); n != 0 {
@@ -81,7 +81,7 @@ func TestManualChangeIsRemembered(t *testing.T) {
 
 func TestSourceDebounceAndMemory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		mem, _ := core.Memory{}.With(core.TierBattery, core.LowPower)
+		mem, _ := core.Memory{}.With(core.Battery, core.LowPower)
 		r := newRig(t, core.Performance, core.SlimTip, mem)
 		r.Start()
 		r.Power.Set(ec(core.Battery))
@@ -135,7 +135,7 @@ func TestRetryAfterWriteFailure(t *testing.T) {
 			t.Fatalf("not retried: %q, profile %s", st.LastError, r.Profile.Get())
 		}
 		// The write's own notification is not a manual change.
-		if p, ok := r.Store.LastMemory().Get(core.TierSlimTip); !ok || p != core.Performance {
+		if p, ok := r.Store.LastMemory().Get(core.SlimTip); !ok || p != core.Performance {
 			t.Errorf("memory = %v %v", p, ok)
 		}
 	})
@@ -329,7 +329,7 @@ min_freq = "lowest_nonlinear"
 max_freq = 4000000
 [profiles.default.charger]
 boost = false
-[profiles.balanced.usb-c-refused]
+[profiles.balanced.battery]
 epp = "power"
 `)
 		if _, err := r.Engine.ReplaceConfig(ctx, text, status(t, r).Revision); err != nil {
@@ -344,9 +344,9 @@ epp = "power"
 			}
 		}
 		check("slim-tip", core.EPPBalancePerformance, false)
-		r.Power.Set(ec(core.USBCRefused))
+		r.Power.Set(ec(core.Battery))
 		time.Sleep(2100 * time.Millisecond)
-		check("usb-c-refused", core.EPPPower, true)
+		check("battery", core.EPPPower, true)
 		if err := r.Engine.SetBatteryAware(ctx, false); err != nil {
 			t.Fatal(err)
 		}
@@ -389,4 +389,26 @@ func TestRigConfigIsShipped(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A refused charger reaches the status once debounced, and changes nothing
+// else: the firmware runs on battery either way.
+func TestChargerRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.Battery, core.Memory{})
+		r.Start()
+		before := status(t, r)
+		refused := ec(core.Battery)
+		refused.ChargerRefused = true
+		r.Power.Set(refused)
+		time.Sleep(1900 * time.Millisecond)
+		if status(t, r).ChargerRefused {
+			t.Fatal("refused before the debounce")
+		}
+		time.Sleep(200 * time.Millisecond)
+		st := status(t, r)
+		if !st.ChargerRefused || st.Source != core.Battery || st.Desired != before.Desired {
+			t.Errorf("after the debounce: %+v", st)
+		}
+	})
 }

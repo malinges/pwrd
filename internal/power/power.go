@@ -156,7 +156,7 @@ func (s *Source) openFailure(err error) engine.FallbackReason {
 // decodeEC maps the EC adapter fields to a reading. ACMO marks the
 // full-power slim tip, whether or not USB-C is also plugged in; any other
 // adapter the firmware accepts is restricted like USB-C. With no adapter,
-// APTS 3 means a USB-C charger the firmware refused.
+// APTS 3 means a USB-C charger the firmware refused: battery.
 func decodeEC(apts, watts, adapt, dgdf byte) engine.PowerReading {
 	r := engine.PowerReading{Detection: engine.DetectEC, AdapterWatts: uint32(watts), GPULevel: dgdf}
 	adpt, acmo := adapt&0x80 != 0, adapt&0x08 != 0
@@ -165,16 +165,15 @@ func decodeEC(apts, watts, adapt, dgdf byte) engine.PowerReading {
 		r.Source = core.SlimTip
 	case adpt:
 		r.Source = core.USBC
-	case apts&0x0F == aptsRefused:
-		r.Source = core.USBCRefused
 	default:
 		r.Source = core.Battery
+		r.ChargerRefused = apts&0x0F == aptsRefused
 	}
 	return r
 }
 
 // readFallback derives the source from power_supply: mains offline is
-// battery, or a refused charger when a USB-C port negotiated power anyway;
+// battery, with a refused charger when a USB-C port negotiated power anyway;
 // mains online with a USB-C port online is USB-C, though it could be both
 // chargers; mains online alone is the slim tip.
 func (s *Source) readFallback(reason engine.FallbackReason) (engine.PowerReading, error) {
@@ -196,10 +195,9 @@ func (s *Source) readFallback(reason engine.FallbackReason) (engine.PowerReading
 		usbc = usbc || on
 	}
 	switch {
-	case !mains && usbc:
-		r.Source = core.USBCRefused
 	case !mains:
 		r.Source = core.Battery
+		r.ChargerRefused = usbc
 	case usbc:
 		r.Source = core.USBC
 	default:

@@ -41,8 +41,8 @@ battery and USB-C still applies.
 .TP
 .BR remember_profile " (boolean)"
 Remember the profile last chosen manually on each power source, and switch
-back to it when that source returns. Battery and a USB-C charger the firmware
-refuses share one memory, since the firmware runs them alike. A source only
+back to it when that source returns. A USB-C charger the firmware refuses
+counts as battery, since the firmware runs on battery. A source only
 remembers profiles it lets the firmware run; holds by programs are never
 remembered.
 .SH TABLES
@@ -66,9 +66,7 @@ every power source has them all.
 .BI [profiles. profile . source "], [profiles.default." source ]
 for one power source:
 .B battery
-(no charger supplies power),
-.B usb-c-refused
-(a USB-C charger the firmware refuses, so it runs on battery),
+(no charger supplies power, including a USB-C charger the firmware refuses),
 .BR usb-c ,
 .B slim-tip
 (the full-power charger, with or without USB-C) or
@@ -119,17 +117,14 @@ Each setting of a profile on a power source comes from the first table that
 sets it. The closer source wins, and for the same source the profile's own
 table comes before
 .BR default .
-For balanced on a refused USB-C charger the order is:
+For balanced on USB-C the order is:
 .PP
 .EX
-balanced.usb-c-refused, default.usb-c-refused,
-balanced.battery, default.battery,
+balanced.usb-c, default.usb-c,
+balanced.charger, default.charger,
 balanced, default
 .EE
 .PP
-.B usb-c-refused
-inherits from
-.BR battery ;
 .B usb-c
 and
 .B slim-tip

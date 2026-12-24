@@ -75,9 +75,12 @@ func (r FallbackReason) String() string {
 
 // PowerReading is one reading of the power source.
 type PowerReading struct {
-	Source    core.Source
-	Detection Detection
-	Reason    FallbackReason
+	Source core.Source
+	// ChargerRefused: on battery, a charger is plugged in but the firmware
+	// refused it.
+	ChargerRefused bool
+	Detection      Detection
+	Reason         FallbackReason
 	// AdapterWatts is the adapter's rated wattage; 0 when unknown or absent.
 	AdapterWatts uint32
 	// GPULevel is the firmware's dGPU power-limit level; 0 when unknown.

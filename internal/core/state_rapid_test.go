@@ -110,6 +110,7 @@ func (m *machine) Check(t *rapid.T) {
 
 func (m *machine) Observe(t *rapid.T) {
 	obs := Observation{Profile: m.s.Written(), Source: genSource.Draw(t, "source")}
+	obs.ChargerRefused = obs.Source == Battery && rapid.Bool().Draw(t, "refused")
 	manual := rapid.Bool().Draw(t, "manual")
 	if manual {
 		obs.Profile = genProfile.Draw(t, "profile")
@@ -124,6 +125,12 @@ func (m *machine) Observe(t *rapid.T) {
 	}
 	if s.Source() != before.Source() && !s.Override().IsEmpty() {
 		t.Fatal("source change kept the override")
+	}
+	if s.Source() == before.Source() && s.Selected() != before.Selected() && obs.Profile == before.Written() {
+		t.Fatal("a power reading without a source change changed the selection")
+	}
+	if s.ChargerRefused() && s.Source() != Battery {
+		t.Fatalf("charger refused on %s", s.Source())
 	}
 	if !eff.WakeAt.IsZero() && !eff.WakeAt.After(m.now) {
 		t.Fatalf("WakeAt %v not after now %v", eff.WakeAt, m.now)

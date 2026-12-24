@@ -10,15 +10,17 @@ import (
 
 // Status is a snapshot of everything the API reports.
 type Status struct {
-	Desired   core.Desired
-	Selected  core.Profile
-	Written   core.Profile
-	Source    core.Source
-	Power     PowerReading
-	Available []core.Profile
-	Override  core.CPUPatch
-	Holds     []core.Released
-	Config    core.Config
+	Desired  core.Desired
+	Selected core.Profile
+	Written  core.Profile
+	Source   core.Source
+	// ChargerRefused is debounced, like Source.
+	ChargerRefused bool
+	Power          PowerReading
+	Available      []core.Profile
+	Override       core.CPUPatch
+	Holds          []core.Released
+	Config         core.Config
 	// ConfigText is the config as saved; Revision is its hex SHA-256.
 	ConfigText []byte
 	Revision   string
@@ -64,17 +66,18 @@ func (f *Feed) put(s Status, released []core.Released) {
 
 func (e *Engine) status() Status {
 	st := Status{
-		Desired:    e.s.Desired(),
-		Selected:   e.s.Selected(),
-		Written:    e.s.Written(),
-		Source:     e.s.Source(),
-		Power:      e.power,
-		Available:  e.s.Source().Available(),
-		Override:   e.s.Override(),
-		Holds:      e.s.Holds(),
-		Config:     e.s.Config(),
-		ConfigText: e.configText,
-		Revision:   e.revision,
+		Desired:        e.s.Desired(),
+		Selected:       e.s.Selected(),
+		Written:        e.s.Written(),
+		Source:         e.s.Source(),
+		ChargerRefused: e.s.ChargerRefused(),
+		Power:          e.power,
+		Available:      e.s.Source().Available(),
+		Override:       e.s.Override(),
+		Holds:          e.s.Holds(),
+		Config:         e.s.Config(),
+		ConfigText:     e.configText,
+		Revision:       e.revision,
 	}
 	if e.lastErr != nil {
 		st.LastError = e.lastErr.Error()

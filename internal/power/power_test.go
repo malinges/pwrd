@@ -51,24 +51,25 @@ func newRoot(t *testing.T, ecImage string, mains string, ucsi ...string) (*Sourc
 
 func TestECFixtures(t *testing.T) {
 	for _, tt := range []struct {
-		image string
-		src   core.Source
-		watts uint32
-		gpu   uint8
+		image   string
+		src     core.Source
+		refused bool
+		watts   uint32
+		gpu     uint8
 	}{
-		{"battery", core.Battery, 0, 0},
-		{"usbc-100w", core.USBC, 100, 2},
-		{"usbc-94w", core.USBC, 94, 3},
-		{"usbc-60w-refused", core.USBCRefused, 0, 0},
-		{"slim-tip", core.SlimTip, 245, 0},
-		{"usbc-and-slim-tip", core.SlimTip, 245, 0},
+		{"battery", core.Battery, false, 0, 0},
+		{"usbc-100w", core.USBC, false, 100, 2},
+		{"usbc-94w", core.USBC, false, 94, 3},
+		{"usbc-60w-refused", core.Battery, true, 0, 0},
+		{"slim-tip", core.SlimTip, false, 245, 0},
+		{"usbc-and-slim-tip", core.SlimTip, false, 245, 0},
 	} {
 		s, _ := newRoot(t, tt.image, "1")
 		r, err := s.Read()
 		if err != nil {
 			t.Fatalf("%s: %v", tt.image, err)
 		}
-		want := engine.PowerReading{Source: tt.src, Detection: engine.DetectEC, AdapterWatts: tt.watts, GPULevel: tt.gpu}
+		want := engine.PowerReading{Source: tt.src, ChargerRefused: tt.refused, Detection: engine.DetectEC, AdapterWatts: tt.watts, GPULevel: tt.gpu}
 		if r != want {
 			t.Errorf("%s: %+v, want %+v", tt.image, r, want)
 		}
@@ -77,23 +78,24 @@ func TestECFixtures(t *testing.T) {
 
 func TestFallback(t *testing.T) {
 	for _, tt := range []struct {
-		name  string
-		mains string
-		ucsi  []string
-		want  core.Source
+		name    string
+		mains   string
+		ucsi    []string
+		want    core.Source
+		refused bool
 	}{
-		{"battery", "0", []string{"0", "0", "0"}, core.Battery},
-		{"refused USB-C", "0", []string{"0", "1", "0"}, core.USBCRefused},
-		{"USB-C", "1", []string{"1", "0", "0"}, core.USBC},
-		{"slim tip", "1", []string{"0", "0", "0"}, core.SlimTip},
-		{"no ucsi ports", "1", nil, core.SlimTip},
+		{"battery", "0", []string{"0", "0", "0"}, core.Battery, false},
+		{"refused USB-C", "0", []string{"0", "1", "0"}, core.Battery, true},
+		{"USB-C", "1", []string{"1", "0", "0"}, core.USBC, false},
+		{"slim tip", "1", []string{"0", "0", "0"}, core.SlimTip, false},
+		{"no ucsi ports", "1", nil, core.SlimTip, false},
 	} {
 		s, _ := newRoot(t, "", tt.mains, tt.ucsi...)
 		r, err := s.Read()
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
-		if r.Source != tt.want || r.Detection != engine.DetectFallback || r.Reason != engine.ReasonModuleNotLoaded {
+		if r.Source != tt.want || r.ChargerRefused != tt.refused || r.Detection != engine.DetectFallback || r.Reason != engine.ReasonModuleNotLoaded {
 			t.Errorf("%s: %+v", tt.name, r)
 		}
 	}

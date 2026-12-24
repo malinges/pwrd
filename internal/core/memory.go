@@ -4,24 +4,24 @@ package core
 
 import "fmt"
 
-// Memory holds the profile last chosen manually on each tier. It only holds
-// profiles the tier allows. The zero value remembers nothing.
-type Memory struct{ byTier [numTiers]Profile }
+// Memory holds the profile last chosen manually on each source. It only holds
+// profiles the source allows. The zero value remembers nothing.
+type Memory struct{ bySource [len(Sources) + 1]Profile }
 
-// Get returns the profile remembered for t.
-func (m Memory) Get(t Tier) (Profile, bool) {
-	p := m.byTier[t]
+// Get returns the profile remembered for s.
+func (m Memory) Get(s Source) (Profile, bool) {
+	p := m.bySource[s]
 	return p, p != 0
 }
 
-// With returns m remembering p for t. It fails if t never runs p.
-func (m Memory) With(t Tier, p Profile) (Memory, error) {
-	if t >= numTiers || !p.valid() {
-		return m, fmt.Errorf("invalid tier %d or profile %d", t, p)
+// With returns m remembering p for s. It fails if s never runs p.
+func (m Memory) With(s Source, p Profile) (Memory, error) {
+	if !s.valid() || !p.valid() {
+		return m, fmt.Errorf("invalid source %d or profile %d", s, p)
 	}
-	if !t.allows(p) {
-		return m, fmt.Errorf("%s never runs %s", t, p)
+	if !s.Allows(p) {
+		return m, fmt.Errorf("%s never runs %s", s, p)
 	}
-	m.byTier[t] = p
+	m.bySource[s] = p
 	return m, nil
 }

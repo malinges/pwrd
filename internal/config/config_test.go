@@ -130,14 +130,14 @@ boost = false
 func TestPartialTablesInherit(t *testing.T) {
 	c := mustParse(t, []byte(head+`[profiles.default.battery]
 boost = false
-[profiles.balanced.usb-c-refused]
+[profiles.balanced.battery]
 epp = "power"
 [profiles.balanced]
 max_freq = 4000000
 `))
-	bal := c.Resolved(core.Balanced, core.USBCRefused)
+	bal := c.Resolved(core.Balanced, core.Battery)
 	if bal.CPU.EPP != core.EPPPower || bal.CPU.Boost || bal.CPU.MaxFreq.String() != "4000000" || bal.CPU.Governor != core.Powersave {
-		t.Errorf("balanced on usb-c-refused = %+v", bal.CPU)
+		t.Errorf("balanced on battery = %+v", bal.CPU)
 	}
 	if got := bal.Origins.Boost.String(); got != "default.battery" {
 		t.Errorf("boost from %s", got)
@@ -164,7 +164,7 @@ func TestParseErrors(t *testing.T) {
 		"negative max":         {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
 		"float max":            {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
 		"unreachable":          {head + "[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
-		"unreachable refused":  {head + "[profiles.custom.usb-c-refused]\nboost = false\n", "never runs"},
+		"refused source table": {head + "[profiles.balanced.usb-c-refused]\nboost = false\n", "usb-c-refused"},
 		"governor epp":         {head + "[profiles.low-power]\ngovernor = \"performance\"\n", "low-power with battery_aware off, low-power on battery"},
 		"inherited clash":      {head + "[profiles.custom]\ngovernor = \"performance\"\n", "custom with battery_aware off, custom on slim-tip: the performance governor requires epp \"performance\" (governor from custom, epp from default)"},
 		"default source table": {head + "[profiles.balanced.default]\nboost = false\n", "profiles.balanced.default"},
@@ -184,12 +184,12 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestFormatResolved(t *testing.T) {
-	text := head + "[profiles.default.charger]\nmax_freq = 4000000\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n[profiles.custom]\ngovernor = \"performance\"\nepp = \"performance\"\n"
+	text := head + "[profiles.default.charger]\nmax_freq = 4000000\n[profiles.balanced.battery]\nepp = \"power\"\n[profiles.custom]\ngovernor = \"performance\"\nepp = \"performance\"\n"
 	got := string(FormatResolved(mustParse(t, []byte(text))))
 	for _, want := range []string{
-		`[balanced.usb-c-refused]
+		`[balanced.battery]
 governor = "powersave"         # from default
-epp = "power"                  # from balanced.usb-c-refused
+epp = "power"                  # from balanced.battery
 boost = true                   # from default
 min_freq = "lowest_nonlinear"  # from default
 max_freq = "max"               # from default
@@ -201,9 +201,9 @@ max_freq = "max"               # from default
 			t.Errorf("FormatResolved lacks:\n%s\ngot:\n%s", want, got)
 		}
 	}
-	// One block per cell the firmware runs: 2 profiles on 4 sources, and 3 on slim-tip only.
-	if n := strings.Count(got, "\n["); n != 11 {
-		t.Errorf("%d blocks, want 11", n)
+	// One block per cell the firmware runs: 2 profiles on 3 sources, and 3 on slim-tip only.
+	if n := strings.Count(got, "\n["); n != 9 {
+		t.Errorf("%d blocks, want 9", n)
 	}
 
 	off := string(FormatResolved(mustParse(t, []byte(strings.Replace(text, "battery_aware = true", "battery_aware = false", 1)))))
@@ -278,7 +278,7 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add(shipped)
 	f.Add([]byte(head))
-	f.Add([]byte(head + "[profiles.default.charger]\nboost = false\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n"))
+	f.Add([]byte(head + "[profiles.default.charger]\nboost = false\n[profiles.balanced.battery]\nepp = \"power\"\n"))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		c, err := Parse(b)
 		if err != nil {

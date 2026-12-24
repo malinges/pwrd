@@ -38,17 +38,17 @@ func Parse(text []byte) (core.Memory, error) {
 		return core.Memory{}, fmt.Errorf("version %d: only version %d is supported", *f.Version, Version)
 	}
 	var m core.Memory
-	for tierName, profileName := range f.Remembered {
-		t, err := core.ParseTier(tierName)
+	for sourceName, profileName := range f.Remembered {
+		src, err := core.ParseSource(sourceName)
 		if err != nil {
 			return core.Memory{}, fmt.Errorf("remembered: %w", err)
 		}
 		p, err := core.ParseProfile(profileName)
 		if err != nil {
-			return core.Memory{}, fmt.Errorf("remembered.%s: %w", tierName, err)
+			return core.Memory{}, fmt.Errorf("remembered.%s: %w", sourceName, err)
 		}
-		if m, err = m.With(t, p); err != nil {
-			return core.Memory{}, fmt.Errorf("remembered.%s: %w", tierName, err)
+		if m, err = m.With(src, p); err != nil {
+			return core.Memory{}, fmt.Errorf("remembered.%s: %w", sourceName, err)
 		}
 	}
 	return m, nil
@@ -58,9 +58,9 @@ func Parse(text []byte) (core.Memory, error) {
 func Format(m core.Memory) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# pwrd state, written by the daemon. Do not edit while pwrd runs.\nversion = %d\n\n[remembered]\n", Version)
-	for _, t := range core.Tiers {
-		if p, ok := m.Get(t); ok {
-			fmt.Fprintf(&b, "%s = %q\n", t, p.String())
+	for _, src := range core.Sources {
+		if p, ok := m.Get(src); ok {
+			fmt.Fprintf(&b, "%s = %q\n", src, p.String())
 		}
 	}
 	return []byte(b.String())

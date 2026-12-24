@@ -129,7 +129,7 @@ func TestStore(t *testing.T) {
 	if m, err := s.LoadMemory(); m != (core.Memory{}) || err != nil {
 		t.Errorf("LoadMemory without file = %v, %v", m, err)
 	}
-	m, _ := core.Memory{}.With(core.TierSlimTip, core.Custom)
+	m, _ := core.Memory{}.With(core.SlimTip, core.Custom)
 	if err := s.SaveMemory(m); err != nil {
 		t.Fatal(err)
 	}

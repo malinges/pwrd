@@ -31,11 +31,6 @@ func TestSourceText(t *testing.T) {
 			t.Errorf("ParseSource(%q) = %v, %v", s, got, err)
 		}
 	}
-	for _, tr := range Tiers {
-		if got, err := ParseTier(tr.String()); err != nil || got != tr {
-			t.Errorf("ParseTier(%q) = %v, %v", tr, got, err)
-		}
-	}
 }
 
 func TestFirmwareRule(t *testing.T) {
@@ -43,19 +38,14 @@ func TestFirmwareRule(t *testing.T) {
 	tests := []struct {
 		src  Source
 		want []Profile
-		tier Tier
 	}{
-		{Battery, restricted, TierBattery},
-		{USBCRefused, restricted, TierBattery},
-		{USBC, restricted, TierUSBC},
-		{SlimTip, Profiles[:], TierSlimTip},
+		{Battery, restricted},
+		{USBC, restricted},
+		{SlimTip, Profiles[:]},
 	}
 	for _, tt := range tests {
 		if got := tt.src.Available(); !slices.Equal(got, tt.want) {
 			t.Errorf("%s.Available() = %v, want %v", tt.src, got, tt.want)
-		}
-		if got := tt.src.Tier(); got != tt.tier {
-			t.Errorf("%s.Tier() = %v, want %v", tt.src, got, tt.tier)
 		}
 		for _, p := range Profiles {
 			want := Balanced
@@ -64,9 +54,6 @@ func TestFirmwareRule(t *testing.T) {
 			}
 			if got := tt.src.Running(p); got != want {
 				t.Errorf("%s.Running(%s) = %s, want %s", tt.src, p, got, want)
-			}
-			if tt.src.Tier().allows(p) != tt.src.Allows(p) {
-				t.Errorf("tier and source disagree on %s for %s", p, tt.src)
 			}
 		}
 	}
@@ -118,14 +105,14 @@ func TestPatchApply(t *testing.T) {
 
 func TestMemory(t *testing.T) {
 	var m Memory
-	if _, ok := m.Get(TierBattery); ok {
+	if _, ok := m.Get(Battery); ok {
 		t.Error("zero Memory remembers")
 	}
-	if _, err := m.With(TierBattery, Performance); err == nil {
+	if _, err := m.With(Battery, Performance); err == nil {
 		t.Error("battery remembered performance")
 	}
-	m, err := m.With(TierSlimTip, Custom)
-	if p, ok := m.Get(TierSlimTip); err != nil || !ok || p != Custom {
+	m, err := m.With(SlimTip, Custom)
+	if p, ok := m.Get(SlimTip); err != nil || !ok || p != Custom {
 		t.Errorf("Get = %v, %v, %v", p, ok, err)
 	}
 }

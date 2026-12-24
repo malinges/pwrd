@@ -26,28 +26,28 @@ func settle(t *testing.T, s State, obs Observation, start float64) State {
 }
 
 func TestStartKeepsFirmwareModeWithoutMemory(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Custom, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Custom, Source: SlimTip})
 	if d := s.Desired(); d.Profile != Custom || d.Running != Custom {
 		t.Errorf("Desired = %+v", d)
 	}
 }
 
 func TestStartAppliesMemory(t *testing.T) {
-	mem, _ := Memory{}.With(TierBattery, LowPower)
-	s := Start(ppdConfig(), mem, Observation{Balanced, Battery})
+	mem, _ := Memory{}.With(Battery, LowPower)
+	s := Start(ppdConfig(), mem, Observation{Profile: Balanced, Source: Battery})
 	if got := s.Desired().Profile; got != LowPower {
 		t.Errorf("Desired.Profile = %s, want low-power", got)
 	}
 	cfg := ppdConfig()
 	cfg.RememberProfile = false
-	if got := Start(cfg, mem, Observation{Balanced, Battery}).Desired().Profile; got != Balanced {
+	if got := Start(cfg, mem, Observation{Profile: Balanced, Source: Battery}).Desired().Profile; got != Balanced {
 		t.Errorf("memory applied with remember_profile off: %s", got)
 	}
 }
 
 func TestRunningFollowsFirmwareRule(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Custom, SlimTip})
-	s = settle(t, s, Observation{Custom, Battery}, 0)
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Custom, Source: SlimTip})
+	s = settle(t, s, Observation{Profile: Custom, Source: Battery}, 0)
 	d := s.Desired()
 	if d.Profile != Custom || d.Running != Balanced {
 		t.Errorf("custom on battery: %+v", d)
@@ -58,81 +58,107 @@ func TestRunningFollowsFirmwareRule(t *testing.T) {
 }
 
 func TestDebounce(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
-	s, eff := s.Observe(Observation{Balanced, USBC}, at(0))
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
+	s, eff := s.Observe(Observation{Profile: Balanced, Source: USBC}, at(0))
 	if want := at(0).Add(SourceDebounce); !eff.WakeAt.Equal(want) {
 		t.Fatalf("WakeAt = %v, want %v", eff.WakeAt, want)
 	}
 	// A flap back cancels the pending change.
-	s, eff = s.Observe(Observation{Balanced, SlimTip}, at(1))
+	s, eff = s.Observe(Observation{Profile: Balanced, Source: SlimTip}, at(1))
 	if !eff.WakeAt.IsZero() || s.Source() != SlimTip {
 		t.Fatalf("flap: source %s, wake %v", s.Source(), eff.WakeAt)
 	}
 	// A change restarts the clock; it counts after 2 s, not before.
-	s, _ = s.Observe(Observation{Balanced, Battery}, at(2))
-	s, eff = s.Observe(Observation{Balanced, Battery}, at(3.9))
+	s, _ = s.Observe(Observation{Profile: Balanced, Source: Battery}, at(2))
+	s, eff = s.Observe(Observation{Profile: Balanced, Source: Battery}, at(3.9))
 	if s.Source() != SlimTip || !eff.WakeAt.Equal(at(4)) {
 		t.Fatalf("early: source %s, wake %v", s.Source(), eff.WakeAt)
 	}
 	// A different reading while pending restarts the debounce.
-	s, eff = s.Observe(Observation{Balanced, USBC}, at(3.95))
+	s, eff = s.Observe(Observation{Profile: Balanced, Source: USBC}, at(3.95))
 	if !eff.WakeAt.Equal(at(3.95).Add(SourceDebounce)) {
 		t.Fatalf("restart: wake %v", eff.WakeAt)
 	}
-	s, _ = s.Observe(Observation{Balanced, USBC}, at(5.95))
+	s, _ = s.Observe(Observation{Profile: Balanced, Source: USBC}, at(5.95))
 	if s.Source() != USBC {
 		t.Fatalf("source = %s, want usb-c", s.Source())
 	}
 }
 
 func TestRememberProfile(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Performance, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Performance, Source: SlimTip})
 	// Unplug: the selection is inherited and not remembered for battery.
-	s = settle(t, s, Observation{Performance, Battery}, 0)
-	if _, ok := s.Memory().Get(TierBattery); ok {
+	s = settle(t, s, Observation{Profile: Performance, Source: Battery}, 0)
+	if _, ok := s.Memory().Get(Battery); ok {
 		t.Fatal("inherited selection remembered")
 	}
 	// Fn+Q on battery: firmware toggles to low-power.
-	s, eff := s.Observe(Observation{LowPower, Battery}, at(10))
+	s, eff := s.Observe(Observation{Profile: LowPower, Source: Battery}, at(10))
 	if !eff.MemoryChanged {
 		t.Fatal("manual change not remembered")
 	}
 	// Replug: no memory for slim-tip yet, so the selection stays.
-	s = settle(t, s, Observation{LowPower, SlimTip}, 20)
+	s = settle(t, s, Observation{Profile: LowPower, Source: SlimTip}, 20)
 	if got := s.Desired().Profile; got != LowPower {
 		t.Fatalf("replug without memory: %s", got)
 	}
 	// Choose performance on the charger, unplug, replug.
 	s, _, _ = s.SetProfile(Performance)
 	s = s.ProfileWritten(Performance)
-	s = settle(t, s, Observation{Performance, Battery}, 30)
+	s = settle(t, s, Observation{Profile: Performance, Source: Battery}, 30)
 	if got := s.Desired().Profile; got != LowPower {
 		t.Fatalf("battery memory not applied: %s", got)
 	}
 	s = s.ProfileWritten(LowPower)
-	s = settle(t, s, Observation{LowPower, SlimTip}, 40)
+	s = settle(t, s, Observation{Profile: LowPower, Source: SlimTip}, 40)
 	if got := s.Desired().Profile; got != Performance {
 		t.Fatalf("slim-tip memory not applied: %s", got)
 	}
 }
 
 func TestNoMemoryForDisallowedOrPendingChoice(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, Battery})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: Battery})
 	s, eff, _ := s.SetProfile(Performance)
 	if eff.MemoryChanged {
 		t.Error("performance remembered on battery")
 	}
 	s = s.ProfileWritten(Performance)
 	// Choice while a source change is pending.
-	s, _ = s.Observe(Observation{Performance, SlimTip}, at(0))
-	_, eff = s.Observe(Observation{Custom, SlimTip}, at(1))
+	s, _ = s.Observe(Observation{Profile: Performance, Source: SlimTip}, at(0))
+	_, eff = s.Observe(Observation{Profile: Custom, Source: SlimTip}, at(1))
 	if eff.MemoryChanged {
 		t.Error("choice during source transition remembered")
 	}
 }
 
+// A refused charger is debounced like the source, and changes nothing else:
+// the firmware runs on battery either way.
+func TestChargerRefused(t *testing.T) {
+	mem, _ := Memory{}.With(Battery, LowPower)
+	s := Start(ppdConfig(), mem, Observation{Profile: Balanced, Source: Battery})
+	s, _, _ = s.SetProfile(Balanced)
+	s, _ = s.SetOverride(CPUPatch{Boost: new(false)})
+	refused := Observation{Profile: Balanced, Source: Battery, ChargerRefused: true}
+	s, eff := s.Observe(refused, at(0))
+	if s.ChargerRefused() || !eff.WakeAt.Equal(at(2)) {
+		t.Fatalf("refused counted before the debounce: %v, wake %v", s.ChargerRefused(), eff.WakeAt)
+	}
+	s, _ = s.Observe(refused, at(2))
+	if !s.ChargerRefused() {
+		t.Fatal("refused not counted after the debounce")
+	}
+	if s.Override().IsEmpty() || s.Selected() != Balanced || s.Source() != Battery {
+		t.Errorf("refused charger changed the state: override %+v, selected %s", s.Override(), s.Selected())
+	}
+	s, _ = s.Observe(Observation{Profile: Balanced, Source: Battery}, at(3))
+	s, _ = s.Observe(Observation{Profile: Balanced, Source: Battery}, at(5))
+	if s.ChargerRefused() {
+		t.Error("unplugging the refused charger not counted")
+	}
+}
+
 func TestHolds(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	s, perf, err := s.AddHold(Hold{Kind: HoldPerformance, Owner: ":1.1"})
 	if err != nil || perf == 0 {
 		t.Fatal(err)
@@ -158,7 +184,7 @@ func TestHolds(t *testing.T) {
 }
 
 func TestHoldAvailability(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, USBC})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: USBC})
 	if _, _, err := s.AddHold(Hold{Kind: HoldPerformance}); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("performance hold on USB-C: %v", err)
 	}
@@ -171,10 +197,10 @@ func TestHoldAvailability(t *testing.T) {
 }
 
 func TestHoldSurvivesUnplug(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
-	s = settle(t, s, Observation{Performance, Battery}, 0)
+	s = settle(t, s, Observation{Profile: Performance, Source: Battery}, 0)
 	d := s.Desired()
 	if d.Profile != Performance || d.Running != Balanced || len(s.Holds()) != 1 {
 		t.Errorf("after unplug: %+v, holds %d", d, len(s.Holds()))
@@ -182,10 +208,10 @@ func TestHoldSurvivesUnplug(t *testing.T) {
 }
 
 func TestManualChangeReleasesHolds(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	s, _, _ = s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
-	s, eff := s.Observe(Observation{Custom, SlimTip}, at(0)) // Fn+Q
+	s, eff := s.Observe(Observation{Profile: Custom, Source: SlimTip}, at(0)) // Fn+Q
 	if len(eff.Released) != 1 || len(s.Holds()) != 0 || s.Desired().Profile != Custom {
 		t.Errorf("Fn+Q during hold: %+v", eff)
 	}
@@ -197,7 +223,7 @@ func TestManualChangeReleasesHolds(t *testing.T) {
 }
 
 func TestOverride(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	off := false
 	s, err := s.SetOverride(CPUPatch{Boost: &off})
 	if err != nil {
@@ -216,12 +242,12 @@ func TestOverride(t *testing.T) {
 		t.Fatal("override not resumed")
 	}
 	// A source change clears it.
-	s2 := settle(t, s, Observation{Balanced, USBC}, 0)
+	s2 := settle(t, s, Observation{Profile: Balanced, Source: USBC}, 0)
 	if !s2.Override().IsEmpty() {
 		t.Error("source change kept override")
 	}
 	// A manual change clears it.
-	s3, _ := s.Observe(Observation{LowPower, SlimTip}, at(0))
+	s3, _ := s.Observe(Observation{Profile: LowPower, Source: SlimTip}, at(0))
 	if !s3.Override().IsEmpty() {
 		t.Error("manual change kept override")
 	}
@@ -236,7 +262,7 @@ func TestOverride(t *testing.T) {
 }
 
 func TestOverrideSetDuringHoldWaits(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	s, c, _ := s.AddHold(Hold{Kind: HoldPerformance})
 	s = s.ProfileWritten(Performance)
 	epp := EPPPower // valid on balanced's powersave governor, invalid on performance's
@@ -258,7 +284,7 @@ func TestOverrideSetDuringHoldWaits(t *testing.T) {
 }
 
 func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	epp := EPPPower
 	s, _ = s.SetOverride(CPUPatch{EPP: &epp})
 	gov, perf := GovernorPerformance, EPPPerformance
@@ -276,7 +302,7 @@ func TestReplaceConfigDropsInvalidOverride(t *testing.T) {
 }
 
 func TestStateIsAValue(t *testing.T) {
-	s := Start(ppdConfig(), Memory{}, Observation{Balanced, SlimTip})
+	s := Start(ppdConfig(), Memory{}, Observation{Profile: Balanced, Source: SlimTip})
 	s1, _, _ := s.AddHold(Hold{Kind: HoldPerformance})
 	s2, _, _ := s1.AddHold(Hold{Kind: HoldPowerSaver})
 	s1.ReleaseAllHolds()

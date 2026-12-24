@@ -31,11 +31,10 @@ type file struct {
 type tableDTO struct {
 	patchDTO
 
-	Battery     *patchDTO `toml:"battery"`
-	USBCRefused *patchDTO `toml:"usb-c-refused"`
-	Charger     *patchDTO `toml:"charger"`
-	USBC        *patchDTO `toml:"usb-c"`
-	SlimTip     *patchDTO `toml:"slim-tip"`
+	Battery *patchDTO `toml:"battery"`
+	Charger *patchDTO `toml:"charger"`
+	USBC    *patchDTO `toml:"usb-c"`
+	SlimTip *patchDTO `toml:"slim-tip"`
 }
 
 type patchDTO struct {
@@ -88,7 +87,6 @@ func Parse(text []byte) (core.Config, error) {
 		}{
 			{core.DefaultSource, &dto.patchDTO},
 			{core.OnBattery, dto.Battery},
-			{core.OnUSBCRefused, dto.USBCRefused},
 			{core.OnCharger, dto.Charger},
 			{core.OnUSBC, dto.USBC},
 			{core.OnSlimTip, dto.SlimTip},
@@ -217,7 +215,7 @@ func settingLines(p core.CPUPatch) []string {
 
 // FormatResolved renders the settings pwrd applies for each profile on each
 // power source that runs it, with the table each setting comes from. It
-// reads like pwrd.toml but is not one: [balanced.usb-c-refused] is a cell,
+// reads like pwrd.toml but is not one: [balanced.battery] is a cell,
 // not a table. With battery_aware off the source makes no difference, so
 // there is one block per profile.
 func FormatResolved(c core.Config) []byte {

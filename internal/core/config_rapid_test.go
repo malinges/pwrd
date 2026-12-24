@@ -9,9 +9,9 @@ import (
 )
 
 // sourceDistance restates the design's precedence rule independently of
-// chain: a table for the source itself is closest, then the table for its
-// family (battery for a refused charger, charger for both chargers), then
-// the table with no source. Source 0 has no source: only that last table applies.
+// chain: a table for the source itself is closest, then the charger table
+// for both chargers, then the table with no source. Source 0 has no source:
+// only that last table applies.
 func sourceDistance(scope SourceScope, s Source) (int, bool) {
 	switch {
 	case scope == DefaultSource:
@@ -20,7 +20,7 @@ func sourceDistance(scope SourceScope, s Source) (int, bool) {
 		return 0, false
 	case scope.String() == s.String():
 		return 0, true
-	case scope == OnBattery && s == USBCRefused, scope == OnCharger && (s == USBC || s == SlimTip):
+	case scope == OnCharger && (s == USBC || s == SlimTip):
 		return 1, true
 	}
 	return 0, false

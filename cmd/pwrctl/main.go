@@ -172,13 +172,21 @@ func (c client) status() error {
 	if err != nil {
 		return err
 	}
+	writeStatus(c.stdout, props)
+	return nil
+}
+
+// writeStatus renders pwrd's properties for people.
+func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 	s := func(k string) any { return props[k].Value() }
-	w := c.stdout
 	fmt.Fprintf(w, "profile:   %s (selected %s)\n", s("PlatformProfile"), s("SelectedProfile"))
 	fmt.Fprintf(w, "available: %s\n", strings.Join(s("AvailableProfiles").([]string), ", "))
 	source := fmt.Sprint(s("PowerSource"))
 	if watts := s("AdapterWatts").(uint32); watts > 0 {
 		source += fmt.Sprintf(", %d W", watts)
+	}
+	if s("ChargerRefused").(bool) {
+		source += ", charger refused as too weak"
 	}
 	detection := fmt.Sprint(s("PowerSourceDetection"))
 	if detection != "ec" {
@@ -195,7 +203,6 @@ func (c client) status() error {
 	if e := s("LastError").(string); e != "" {
 		fmt.Fprintf(w, "error:     %s\n", e)
 	}
-	return nil
 }
 
 func formatSettings(d map[string]dbus.Variant) string {
