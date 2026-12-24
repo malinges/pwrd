@@ -71,16 +71,15 @@ func Connect(t testing.TB, addr string) *dbus.Conn {
 	return conn
 }
 
-// Polkit is a mock org.freedesktop.PolicyKit1 authority that authorizes the
-// actions in its allow set.
+// Polkit is a mock org.freedesktop.PolicyKit1 authority that authorizes every
+// action until Deny.
 type Polkit struct {
-	mu      sync.Mutex
-	allowed map[string]bool
-	checks  []string
+	mu     sync.Mutex
+	denied bool
+	checks []string
 }
 
-// StartPolkit exports a mock polkit on the bus, allowing every action until
-// told otherwise.
+// StartPolkit exports a mock polkit on the bus.
 func StartPolkit(t testing.TB, addr string) *Polkit {
 	t.Helper()
 	conn := Connect(t, addr)
@@ -94,14 +93,11 @@ func StartPolkit(t testing.TB, addr string) *Polkit {
 	return p
 }
 
-// Allow sets the authorized actions; nil means every action.
-func (p *Polkit) Allow(actions ...string) {
+// Deny refuses every action from now on.
+func (p *Polkit) Deny() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.allowed = map[string]bool{}
-	for _, a := range actions {
-		p.allowed[a] = true
-	}
+	p.denied = true
 }
 
 // Checks returns the actions checked so far.
@@ -127,8 +123,7 @@ func (p *Polkit) CheckAuthorization(_ subject, action string, _ map[string]strin
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.checks = append(p.checks, action)
-	ok := p.allowed == nil || p.allowed[action]
-	return AuthorizationResult{IsAuthorized: ok, Details: map[string]string{}}, nil
+	return AuthorizationResult{IsAuthorized: !p.denied, Details: map[string]string{}}, nil
 }
 
 // Signals subscribes conn to every signal and returns the channel.

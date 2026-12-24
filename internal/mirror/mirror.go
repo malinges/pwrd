@@ -318,7 +318,7 @@ func (l legacyMethods) HoldProfile(sender dbus.Sender, profile, reason, appID st
 	switch {
 	case errors.Is(err, core.ErrUnavailable):
 		return 0, bus.Errorf(bus.ErrInvalidArgs, "Cannot hold profile '%s' as it is not available", profile)
-	case cookie == 0:
+	case err != nil && !errors.Is(err, engine.ErrNotApplied):
 		return 0, bus.Errorf(bus.ErrFailed, "%v", err)
 	}
 	// The holder may have left before its hold existed, so its

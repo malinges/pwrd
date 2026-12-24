@@ -140,7 +140,7 @@ func (e *Engine) ClearOverride(ctx context.Context) error {
 // the current revision is expected. It returns the new revision.
 func (e *Engine) ReplaceConfig(ctx context.Context, text []byte, expected string) (string, error) {
 	var rev string
-	err := e.do(ctx, func(e *Engine) error {
+	err := e.do(ctx, func(e *Engine) (err error) {
 		if expected != e.revision {
 			return ErrStaleRevision
 		}
@@ -148,7 +148,8 @@ func (e *Engine) ReplaceConfig(ctx context.Context, text []byte, expected string
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 		}
-		return e.saveConfig(text, cfg, &rev)
+		rev, err = e.saveConfig(text, cfg)
+		return err
 	})
 	return rev, err
 }
@@ -162,29 +163,29 @@ func (e *Engine) SetBatteryAware(ctx context.Context, on bool) error {
 			return ErrUnchanged
 		}
 		cfg.BatteryAware = on
-		var rev string
-		return e.saveConfig(config.Format(cfg), cfg, &rev)
+		_, err := e.saveConfig(config.Format(cfg), cfg)
+		return err
 	})
 }
 
 // saveConfig saves and applies a config, unless the file was edited by hand
-// since pwrd loaded it: overwriting it would lose that edit.
-func (e *Engine) saveConfig(text []byte, cfg core.Config, rev *string) error {
+// since pwrd loaded it: overwriting it would lose that edit. It returns the
+// new revision, also with an error that leaves the new config in place.
+func (e *Engine) saveConfig(text []byte, cfg core.Config) (string, error) {
 	onDisk, err := e.opts.Store.LoadConfig()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrNotSaved, err)
+		return "", fmt.Errorf("%w: %w", ErrNotSaved, err)
 	}
 	if !bytes.Equal(onDisk, e.configText) {
-		return fmt.Errorf("%w: the file was edited outside pwrd; restart pwrd to load it", ErrStaleRevision)
+		return "", fmt.Errorf("%w: the file was edited outside pwrd; restart pwrd to load it", ErrStaleRevision)
 	}
 	saveErr := e.opts.Store.SaveConfig(text)
 	if saveErr != nil && !errors.Is(saveErr, ErrNotDurable) {
-		return fmt.Errorf("%w: %w", ErrNotSaved, saveErr)
+		return "", fmt.Errorf("%w: %w", ErrNotSaved, saveErr)
 	}
 	// When it is only not durable, the file holds the new config: apply it,
 	// as a restart would, and still report the failure.
 	e.configText, e.revision = text, config.Revision(text)
-	*rev = e.revision
 	e.log.Info("config replaced", "revision", e.revision)
 	s, eff := e.s.ReplaceConfig(cfg)
 	if cfg.BatteryAware != e.s.Config().BatteryAware {
@@ -194,9 +195,9 @@ func (e *Engine) saveConfig(text []byte, cfg core.Config, rev *string) error {
 	}
 	e.s = s
 	if err := e.commit(eff); err != nil {
-		return err
+		return e.revision, err
 	}
-	return saveErr
+	return e.revision, saveErr
 }
 
 // Status returns the current status.

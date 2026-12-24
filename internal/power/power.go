@@ -71,11 +71,10 @@ func (s *Source) path(rel string) string { return filepath.Join(s.Root, rel) }
 func (s *Source) Read() (engine.PowerReading, error) {
 	reason := s.checkModel()
 	if reason == engine.ReasonOK {
-		r, reason := s.readEC()
-		if reason == engine.ReasonOK {
+		var r engine.PowerReading
+		if r, reason = s.readEC(); reason == engine.ReasonOK {
 			return s.withRefused(r)
 		}
-		return s.readFallback(reason)
 	}
 	return s.readFallback(reason)
 }

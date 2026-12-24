@@ -338,9 +338,11 @@ func (s State) Desired() Desired {
 	if !s.override.IsEmpty() && s.written == s.selected {
 		// Validated against this mapping by SetOverride or ReplaceConfig, and
 		// every change of selection or source clears the override.
-		if cpu, err := s.override.Apply(d.CPU); err == nil {
-			d.CPU, d.OverrideApplied = cpu, true
+		cpu, err := s.override.Apply(d.CPU)
+		if err != nil {
+			panic(fmt.Sprintf("core: the override no longer fits its mapping: %v", err))
 		}
+		d.CPU, d.OverrideApplied = cpu, true
 	}
 	return d
 }

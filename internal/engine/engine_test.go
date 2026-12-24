@@ -199,7 +199,7 @@ func TestResyncCorrectsDrift(t *testing.T) {
 		r.Start()
 		want := r.CPU.Get()
 		r.CPU.Drift(core.CPUSettings{}) // another tool rewrote sysfs
-		time.Sleep(engine.DefaultResync)
+		time.Sleep(engine.Resync)
 		synctest.Wait()
 		if got := r.CPU.Get(); got != want {
 			t.Errorf("drift not corrected: %+v", got)

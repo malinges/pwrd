@@ -131,7 +131,7 @@ func TestSetProfile(t *testing.T) {
 		t.Errorf("SelectionCause = %v, want a call from this process", cause)
 	}
 	wantErr(t, e.call("SetProfile", "turbo").Err, bus.ErrInvalidArgs)
-	e.polkit.Allow()
+	e.polkit.Deny()
 	wantErr(t, e.call("SetProfile", "balanced").Err, bus.ErrAccessDenied)
 	if !slices.Contains(e.polkit.Checks(), "io.github.malinges.Pwrd.set-profile") {
 		t.Errorf("checks %v", e.polkit.Checks())
@@ -227,6 +227,6 @@ func TestConfig(t *testing.T) {
 	if e.get("ConfigRevision") == newRev {
 		t.Error("NotApplied, but the config was not kept")
 	}
-	e.polkit.Allow()
+	e.polkit.Deny()
 	wantErr(t, e.call("ReplaceConfig", mine, newRev).Err, bus.ErrAccessDenied)
 }

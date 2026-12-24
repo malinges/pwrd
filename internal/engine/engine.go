@@ -18,12 +18,12 @@ import (
 )
 
 const (
-	// DefaultResync is the period of the safety re-read and re-apply.
-	DefaultResync = 60 * time.Second
-	retryMin      = time.Second
+	// Resync is the period of the safety re-read and re-apply.
+	Resync   = 60 * time.Second
+	retryMin = time.Second
 )
 
-// Options wires an Engine. Every field except Logger and Resync is required.
+// Options wires an Engine. Every field except Logger is required.
 type Options struct {
 	Profile Sensor[core.Profile]
 	Power   Sensor[PowerReading]
@@ -36,8 +36,6 @@ type Options struct {
 	Memory     core.Memory
 
 	Logger *slog.Logger
-	// Resync defaults to DefaultResync.
-	Resync time.Duration
 }
 
 // Engine runs pwrd's control loop. Create it with New, start Run, wait for
@@ -83,9 +81,6 @@ func New(opts Options) (*Engine, error) {
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
-	}
-	if opts.Resync <= 0 {
-		opts.Resync = DefaultResync
 	}
 	cfg, err := config.Parse(opts.ConfigText)
 	if err != nil {
@@ -139,7 +134,7 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	e.retryTimer = stoppedTimer()
 	e.debounce = stoppedTimer()
-	resync := time.NewTicker(e.opts.Resync)
+	resync := time.NewTicker(Resync)
 	defer resync.Stop()
 
 	// The first reading must succeed before there is a state to serve.
@@ -338,7 +333,7 @@ func (e *Engine) fail(err error) {
 	if e.retry == 0 {
 		e.retry = retryMin
 	} else {
-		e.retry = min(2*e.retry, e.opts.Resync)
+		e.retry = min(2*e.retry, Resync)
 	}
 	e.retryTimer.Reset(e.retry)
 }

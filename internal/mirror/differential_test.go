@@ -125,7 +125,7 @@ func probe(e *env) []string {
 	log("set BatteryAware false: %s", result(e.set("BatteryAware", false)))
 	log("BatteryAware = %v", e.get("BatteryAware"))
 
-	e.polkit.Allow()
+	e.polkit.Deny()
 	log("denied set: %s", result(e.set("ActiveProfile", "balanced")))
 	log("denied hold: %s", result(call(false, "HoldProfile", "performance", "", "").Err))
 	log("denied SetActionEnabled: %s", result(call(false, "SetActionEnabled", "nope", true).Err))

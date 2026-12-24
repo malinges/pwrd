@@ -276,7 +276,7 @@ func TestInvalidProperty(t *testing.T) {
 
 func TestNotAllowedProfile(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
-	e.polkit.Allow()
+	e.polkit.Deny()
 	wantErr(t, e.set("ActiveProfile", "power-saver"), bus.ErrAccessDenied)
 	if got := e.get("ActiveProfile"); got != "balanced" {
 		t.Errorf("ActiveProfile = %v", got)
@@ -479,7 +479,7 @@ func TestHoldPriority(t *testing.T) {
 
 func TestNotAllowedHold(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
-	e.polkit.Allow()
+	e.polkit.Deny()
 	_, err := e.hold("performance")
 	wantErr(t, err, bus.ErrAccessDenied)
 	if holds := e.get("ActiveProfileHolds").([]map[string]dbus.Variant); len(holds) != 0 {
@@ -530,7 +530,7 @@ func TestBatteryAware(t *testing.T) {
 	if got := e.get("BatteryAware"); got != false {
 		t.Errorf("BatteryAware = %v", got)
 	}
-	e.polkit.Allow()
+	e.polkit.Deny()
 	wantErr(t, e.set("BatteryAware", true), bus.ErrAccessDenied)
 }
 
@@ -555,6 +555,6 @@ func TestSetActionEnabledLegacy(t *testing.T) {
 func TestSetActionEnabledUnknown(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
 	wantErr(t, e.obj(false).Call(Name+".SetActionEnabled", 0, "trickle_charge", true).Err, bus.ErrInvalidArgs)
-	e.polkit.Allow()
+	e.polkit.Deny()
 	wantErr(t, e.obj(false).Call(Name+".SetActionEnabled", 0, "trickle_charge", true).Err, bus.ErrAccessDenied)
 }
