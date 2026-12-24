@@ -326,6 +326,37 @@ func TestSetSameProfileKeepsHolds(t *testing.T) {
 	}
 }
 
+// Setting the name ActiveProfile reports does nothing, even when the profile
+// behind it is another one.
+func TestSetReportedProfile(t *testing.T) {
+	for _, tt := range []struct {
+		selected core.Profile
+		source   core.Source
+	}{{core.Custom, core.SlimTip}, {core.MaxPower, core.SlimTip}, {core.Performance, core.Battery}} {
+		e := setup(t, tt.selected, tt.source)
+		if err := e.set("ActiveProfile", e.get("ActiveProfile")); err != nil {
+			t.Fatal(err)
+		}
+		if st := e.rig.Status(); st.Selected != tt.selected || st.SelectionCause.Kind != core.CauseStartup {
+			t.Errorf("%s on %s: selected %s, cause %+v", tt.selected, tt.source, st.Selected, st.SelectionCause)
+		}
+	}
+}
+
+// While a write fails, ActiveProfile still reports the old profile, and
+// setting it takes the change back.
+func TestSetReportedProfileWhileWriteFails(t *testing.T) {
+	e := setup(t, core.Balanced, core.SlimTip)
+	e.rig.Writer.SetErr(errors.New("EIO"))
+	wantErr(t, e.set("ActiveProfile", "performance"), bus.ErrFailed)
+	if err := e.set("ActiveProfile", "balanced"); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.rig.Status(); st.Selected != core.Balanced {
+		t.Errorf("selected %s, want balanced", st.Selected)
+	}
+}
+
 func TestSetReleasesHolds(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
 	sigs := bustest.Signals(t, e.client)

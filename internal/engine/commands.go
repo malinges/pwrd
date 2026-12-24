@@ -62,30 +62,16 @@ func (e *Engine) commit(eff core.Effects) error {
 // SetProfile makes p the manual selection, as c asked: holds are released
 // and the override cleared.
 func (e *Engine) SetProfile(ctx context.Context, p core.Profile, c core.Caller) error {
-	return e.do(ctx, func(e *Engine) error { return e.setProfile(p, c) })
-}
-
-// SetProfileUnlessCurrent is SetProfile, except that it does nothing when p
-// is already the profile pwrd wants in the file. This is ppd's semantics for
-// setting ActiveProfile, which keeps holds in that case.
-func (e *Engine) SetProfileUnlessCurrent(ctx context.Context, p core.Profile, c core.Caller) error {
 	return e.do(ctx, func(e *Engine) error {
-		if e.s.Desired().Profile == p {
-			return nil
+		s, eff, err := e.s.SetProfile(p, c)
+		if err != nil {
+			return err
 		}
-		return e.setProfile(p, c)
+		e.log.Info("profile set", "profile", p, "interface", c.Interface, "client", c.Client,
+			"released_holds", len(eff.Released))
+		e.s = s
+		return e.commit(eff)
 	})
-}
-
-func (e *Engine) setProfile(p core.Profile, c core.Caller) error {
-	s, eff, err := e.s.SetProfile(p, c)
-	if err != nil {
-		return err
-	}
-	e.log.Info("profile set", "profile", p, "interface", c.Interface, "client", c.Client,
-		"released_holds", len(eff.Released))
-	e.s = s
-	return e.commit(eff)
 }
 
 // AddHold adds a hold and returns its cookie.

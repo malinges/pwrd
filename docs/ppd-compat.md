@@ -53,7 +53,7 @@ Translation in both directions:
 | C20 | Setting `ActiveProfile` checks polkit action `org.freedesktop.UPower.PowerProfiles.switch-profile` first; a refusal fails with `org.freedesktop.DBus.Error.AccessDenied` and changes nothing. | daemon:988-995, 905-933; tests:2371 | `TestNotAllowedProfile` |
 | C21 | An unknown profile name fails with `org.freedesktop.DBus.Error.Failed` ("Invalid profile name"). | daemon:670-675 | `TestSetInvalidProfile` |
 | C22 | A profile not in `Profiles` fails with `org.freedesktop.DBus.Error.Failed` ("Cannot switch to unavailable profile"). | daemon:676-680 | `TestSetUnavailableProfile` |
-| C23 | Setting the profile that is already written succeeds and does nothing: holds stay, the selection stays. | daemon:682-683 | `TestSetSameProfileKeepsHolds` |
+| C23 | Setting the current profile succeeds and does nothing: holds stay, the selection stays. Profiles compare by ppd name, as the current source runs them, so setting `performance` keeps a selected `custom` or `max-power`, and setting `balanced` on battery keeps a selected `performance`. | daemon:682-683 | `TestSetSameProfileKeepsHolds`, `TestSetReportedProfile` |
 | C24 | Otherwise all holds are released (each gets `ProfileReleased`), the profile becomes the manual selection, and `ActiveProfile` and `ActiveProfileHolds` change. | daemon:688-697; tests:2061-2071 | `TestSetReleasesHolds` |
 
 ## Holds

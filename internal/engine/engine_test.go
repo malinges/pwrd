@@ -263,29 +263,6 @@ func TestHoldIsNotRemembered(t *testing.T) {
 	})
 }
 
-func TestSetProfileUnlessCurrentKeepsHolds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
-		r.Start()
-		if _, err := r.Engine.AddHold(ctx, core.Hold{Kind: core.HoldPerformance}); err != nil {
-			t.Fatal(err)
-		}
-		caller := core.Caller{Interface: "test.Iface", Client: "test[1]"}
-		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.Performance, caller); err != nil {
-			t.Fatal(err)
-		}
-		if st := status(t, r); len(st.Holds) != 1 || st.Selected != core.Balanced || st.SelectionCause.Kind != core.CauseStartup {
-			t.Errorf("status = %+v", st)
-		}
-		if err := r.Engine.SetProfileUnlessCurrent(ctx, core.LowPower, caller); err != nil {
-			t.Fatal(err)
-		}
-		if st := status(t, r); len(st.Holds) != 0 || st.Selected != core.LowPower || st.SelectionCause != (core.Cause{Kind: core.CauseCall, Caller: caller}) {
-			t.Errorf("status = %+v", st)
-		}
-	})
-}
-
 func TestReplaceConfig(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})

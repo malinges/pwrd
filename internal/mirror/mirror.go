@@ -35,7 +35,7 @@ const (
 // Engine is what the mirror needs from the engine.
 type Engine interface {
 	Status(ctx context.Context) (engine.Status, error)
-	SetProfileUnlessCurrent(ctx context.Context, p core.Profile, c core.Caller) error
+	SetProfile(ctx context.Context, p core.Profile, c core.Caller) error
 	AddHold(ctx context.Context, h core.Hold) (core.Cookie, error)
 	ReleaseHold(ctx context.Context, c core.Cookie) error
 	ReleaseOwner(ctx context.Context, owner string) error
@@ -254,14 +254,16 @@ func (o *object) setActiveProfile(sender dbus.Sender, v dbus.Variant) *dbus.Erro
 	if !available(st, p) {
 		return bus.Errorf(bus.ErrFailed, "Cannot switch to unavailable profile '%s'", name)
 	}
-	// Some clients set the current profile again and again: skip the
-	// caller's lookup then. SetProfileUnlessCurrent still decides, in case
-	// the profile changed since st.
-	if st.Desired.Profile == p {
+	// C23, in ppd's names: setting performance while custom is reported as
+	// performance does nothing. It compares the profile pwrd wants, not the
+	// reported one, so a client can still go back while a write is failing.
+	// A hold added since st is released if the set goes on, as if the hold
+	// had come first.
+	if ppdNames[st.Source.Running(st.Desired.Profile)] == name {
 		return nil
 	}
 	caller := core.Caller{Interface: o.iface, Client: bus.CallerName(ctx, o.m.conn, sender)}
-	if err := o.m.eng.SetProfileUnlessCurrent(ctx, p, caller); err != nil {
+	if err := o.m.eng.SetProfile(ctx, p, caller); err != nil {
 		return bus.Errorf(bus.ErrFailed, "%v", err)
 	}
 	return nil
