@@ -257,7 +257,7 @@ func TestCauseText(t *testing.T) {
 
 func TestStatusDegraded(t *testing.T) {
 	c, _, _ := setup(t, "")
-	props, err := c.props()
+	props, err := c.props(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,7 @@ func TestWatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		reads, updates := make(chan reading), make(chan reading)
 		signals := make(chan *dbus.Signal)
-		read := func() (map[string]dbus.Variant, error) { r := <-reads; return r.props, r.err }
+		read := func(context.Context) (map[string]dbus.Variant, error) { r := <-reads; return r.props, r.err }
 		update := func(props map[string]dbus.Variant, err error) { updates <- reading{props, err} }
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error)
@@ -66,9 +66,9 @@ func TestWatchNotRunning(t *testing.T) {
 	c, _, _ := setup(t, "")
 	c.obj = c.conn.Object("io.github.malinges.Absent", api.Path)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // one read, then return
 	var got error
-	if err := watch(ctx, nil, c.props, func(_ map[string]dbus.Variant, err error) { got = err }); err != nil {
+	update := func(_ map[string]dbus.Variant, err error) { got = err; cancel() }
+	if err := watch(ctx, nil, c.props, update); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(got, errNotRunning) {

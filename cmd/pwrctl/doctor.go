@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -207,37 +208,39 @@ func revision(text []byte) string {
 // bus, properties from pwrd, and the config file. user is the session bus,
 // nil if there is none.
 func (c client) gather(user *dbus.Conn, userErr error, configPath string) facts {
+	ctx := context.Background()
 	f := facts{
-		ppd:        unit(c.conn, ppdUnit),
-		pwrd:       unit(c.conn, pwrdUnit),
+		ppd:        unit(ctx, c.conn, ppdUnit),
+		pwrd:       unit(ctx, c.conn, pwrdUnit),
 		configPath: configPath,
 	}
 	if user != nil {
-		f.notify = unit(user, notifyUnit)
+		f.notify = unit(ctx, user, notifyUnit)
 	} else {
 		f.notify.err = userErr
 	}
 	_, err := exec.LookPath("powerprofilesctl")
 	f.powerprofilesctl = err == nil
-	f.owners, f.ownersErr = owners(c.conn, api.Name, dbusapi.UPower, dbusapi.Hadess)
-	f.props, f.propsErr = c.props()
+	f.owners, f.ownersErr = owners(ctx, c.conn, api.Name, dbusapi.UPower, dbusapi.Hadess)
+	f.props, f.propsErr = c.props(ctx)
 	f.config, f.configErr = os.ReadFile(f.configPath)
 	return f
 }
 
 // unit asks systemd on conn about a unit. LoadUnit reports a unit that
 // doesn't exist as "not-found" rather than failing.
-func unit(conn *dbus.Conn, name string) unitState {
+func unit(ctx context.Context, conn *dbus.Conn, name string) unitState {
 	var path dbus.ObjectPath
 	sd := conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
-	if err := sd.Call("org.freedesktop.systemd1.Manager.LoadUnit", 0, name).Store(&path); err != nil {
+	if err := call(ctx, sd, "org.freedesktop.systemd1.Manager.LoadUnit", name).Store(&path); err != nil {
 		return unitState{err: err}
 	}
 	obj := conn.Object("org.freedesktop.systemd1", path)
 	var u unitState
 	var errs []error
 	get := func(iface, prop string, into any) {
-		v, err := obj.GetProperty(iface + "." + prop)
+		var v dbus.Variant
+		err := call(ctx, obj, "org.freedesktop.DBus.Properties.Get", iface, prop).Store(&v)
 		if err == nil {
 			err = v.Store(into)
 		}
@@ -253,11 +256,11 @@ func unit(conn *dbus.Conn, name string) unitState {
 }
 
 // owners returns the owner of each name, "" for a name nobody owns.
-func owners(conn *dbus.Conn, names ...string) (map[string]string, error) {
+func owners(ctx context.Context, conn *dbus.Conn, names ...string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, name := range names {
 		var owner string
-		err := conn.BusObject().Call("org.freedesktop.DBus.GetNameOwner", 0, name).Store(&owner)
+		err := call(ctx, conn.BusObject(), "org.freedesktop.DBus.GetNameOwner", name).Store(&owner)
 		if noOwner(err) {
 			err = nil
 		}

@@ -151,7 +151,7 @@ func (s monitorState) update(props map[string]dbus.Variant, err error) ([]string
 func (c client) monitor() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	signals, err := subscribe(c.conn)
+	signals, err := subscribe(ctx, c.conn)
 	if err != nil {
 		return err
 	}

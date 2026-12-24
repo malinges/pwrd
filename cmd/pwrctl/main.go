@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
@@ -134,8 +136,20 @@ func parseCommand(args []string) (func(client) error, error) {
 	return nil, errUsage
 }
 
+// callTimeout bounds every D-Bus call, so a hung pwrd, systemd or
+// notification server can't hang pwrctl. It is the usual bus default.
+const callTimeout = 25 * time.Second
+
+// call calls method on obj, giving up after callTimeout or when ctx is done.
+func call(ctx context.Context, obj dbus.BusObject, method string, args ...any) *dbus.Call {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel() // CallWithContext has waited for the reply
+	return obj.CallWithContext(ctx, method, 0, args...)
+}
+
+// call calls one of pwrd's methods, for a command run once.
 func (c client) call(method string, args ...any) *dbus.Call {
-	return c.obj.Call(api.Iface+"."+method, 0, args...)
+	return call(context.Background(), c.obj, api.Iface+"."+method, args...)
 }
 
 // parseOverride turns key=value arguments into the override dictionary;
@@ -163,9 +177,9 @@ func parseOverride(args []string) (map[string]dbus.Variant, error) {
 	return out, nil
 }
 
-func (c client) props() (map[string]dbus.Variant, error) {
+func (c client) props(ctx context.Context) (map[string]dbus.Variant, error) {
 	var props map[string]dbus.Variant
-	err := c.obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, api.Iface).Store(&props)
+	err := call(ctx, c.obj, "org.freedesktop.DBus.Properties.GetAll", api.Iface).Store(&props)
 	return props, err
 }
 
@@ -183,7 +197,7 @@ func overrideText(props map[string]dbus.Variant) (string, bool) {
 }
 
 func (c client) showOverride() error {
-	props, err := c.props()
+	props, err := c.props(context.Background())
 	if err != nil {
 		return err
 	}
@@ -196,7 +210,7 @@ func (c client) showOverride() error {
 }
 
 func (c client) status() error {
-	props, err := c.props()
+	props, err := c.props(context.Background())
 	if err != nil {
 		return err
 	}

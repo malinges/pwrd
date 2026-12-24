@@ -106,7 +106,7 @@ func (c client) notify() error {
 		defer session.Close()
 		show = newDesktopNotifier(session).show
 	}
-	signals, err := subscribe(c.conn)
+	signals, err := subscribe(ctx, c.conn)
 	if err != nil {
 		return err
 	}
@@ -153,7 +153,7 @@ func newDesktopNotifier(session *dbus.Conn) *desktopNotifier {
 func (n *desktopNotifier) show(nt note) error {
 	hints := map[string]dbus.Variant{"urgency": dbus.MakeVariant(byte(1))}
 	var id uint32
-	err := n.obj.Call("org.freedesktop.Notifications.Notify", 0,
+	err := call(context.Background(), n.obj, "org.freedesktop.Notifications.Notify",
 		"pwrd", n.ids[nt.Summary], nt.Icon, nt.Summary, nt.Body,
 		[]string{}, hints, int32(-1)).Store(&id)
 	if err == nil {

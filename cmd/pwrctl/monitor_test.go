@@ -38,7 +38,7 @@ func withoutKey(props map[string]dbus.Variant, key string) map[string]dbus.Varia
 
 func TestDescribe(t *testing.T) {
 	c, _, _ := setup(t, "")
-	start, err := c.props()
+	start, err := c.props(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestMonitor(t *testing.T) {
 	c, rig, _ := setup(t, "")
 	out := make(lines, 64)
 	c.stdout = out
-	signals, err := subscribe(c.conn)
+	signals, err := subscribe(context.Background(), c.conn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -125,7 +125,7 @@ func TestAlerterAcrossRestart(t *testing.T) {
 // notifier through PropertiesChanged.
 func TestNotifyOnRefusal(t *testing.T) {
 	c, rig, _ := setup(t, "")
-	signals, err := subscribe(c.conn)
+	signals, err := subscribe(context.Background(), c.conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestNotifyOnRefusal(t *testing.T) {
 // notifies at once (TestAlerts covers the reasons that don't).
 func TestNotifyOnDegradedDetection(t *testing.T) {
 	c, rig, _ := setup(t, "")
-	signals, err := subscribe(c.conn)
+	signals, err := subscribe(context.Background(), c.conn)
 	if err != nil {
 		t.Fatal(err)
 	}

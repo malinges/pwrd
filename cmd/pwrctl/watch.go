@@ -15,12 +15,14 @@ import (
 // subscribe asks for the signals that can change what pwrd reports:
 // PropertiesChanged from pwrd, and pwrd's name changing owner. Subscribing
 // comes before the first read, so no change falls between them.
-func subscribe(conn *dbus.Conn) (<-chan *dbus.Signal, error) {
-	if err := conn.AddMatchSignal(dbus.WithMatchSender(api.Name), dbus.WithMatchObjectPath(api.Path),
+func subscribe(ctx context.Context, conn *dbus.Conn) (<-chan *dbus.Signal, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	if err := conn.AddMatchSignalContext(ctx, dbus.WithMatchSender(api.Name), dbus.WithMatchObjectPath(api.Path),
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchMember("PropertiesChanged")); err != nil {
 		return nil, err
 	}
-	if err := conn.AddMatchSignal(dbus.WithMatchSender("org.freedesktop.DBus"), dbus.WithMatchInterface("org.freedesktop.DBus"),
+	if err := conn.AddMatchSignalContext(ctx, dbus.WithMatchSender("org.freedesktop.DBus"), dbus.WithMatchInterface("org.freedesktop.DBus"),
 		dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, api.Name)); err != nil {
 		return nil, err
 	}
@@ -44,9 +46,9 @@ func noOwner(err error) bool {
 // read's error. A signal only says that something changed: its content is
 // ignored, so a lost, duplicated or reordered signal, or a failed read,
 // is made good by the next one. It returns when ctx is done.
-func watch(ctx context.Context, signals <-chan *dbus.Signal, read func() (map[string]dbus.Variant, error), update func(map[string]dbus.Variant, error)) error {
+func watch(ctx context.Context, signals <-chan *dbus.Signal, read func(context.Context) (map[string]dbus.Variant, error), update func(map[string]dbus.Variant, error)) error {
 	refresh := func() {
-		props, err := read()
+		props, err := read(ctx)
 		switch {
 		case noOwner(err):
 			err = errNotRunning
