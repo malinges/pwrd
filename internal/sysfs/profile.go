@@ -4,7 +4,6 @@ package sysfs
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -81,7 +80,7 @@ func watch(ctx context.Context, log *slog.Logger, paths []string, notify func())
 		for {
 			// Event contents don't matter: any event means "read again".
 			if _, err := f.Read(buf); err != nil {
-				if !errors.Is(err, os.ErrClosed) {
+				if ctx.Err() == nil {
 					log.Error("platform profile watch failed; relying on the periodic resync", "err", err)
 					notify()
 				}

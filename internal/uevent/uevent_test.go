@@ -6,7 +6,10 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestParseGolden(t *testing.T) {
@@ -63,3 +66,28 @@ func TestSubscribeBindsAndStops(t *testing.T) {
 	}
 	cancel()
 }
+
+func TestCancelLogsNothing(t *testing.T) {
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := Subscribe(ctx, log, "power_supply", func() {}); err != nil {
+		t.Skipf("no uevent socket here: %v", err)
+	}
+	cancel()
+	time.Sleep(100 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if buf.Len() != 0 {
+		t.Errorf("logged on cancel: %s", buf.String())
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

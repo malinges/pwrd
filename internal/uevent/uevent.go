@@ -85,8 +85,8 @@ func Subscribe(ctx context.Context, log *slog.Logger, subsystem string, notify f
 				log.Warn("uevents dropped by the kernel; reading the state again")
 				notify()
 				continue
-			case errors.Is(err, os.ErrClosed):
-				return
+			case ctx.Err() != nil:
+				return // closed because the watch was cancelled
 			case err != nil:
 				log.Error("uevent socket failed; relying on the periodic resync", "err", err)
 				return

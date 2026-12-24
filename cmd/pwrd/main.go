@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -60,10 +61,40 @@ func newLogger() *slog.Logger {
 			},
 		})
 		if err == nil {
-			return slog.New(h)
+			return slog.New(textInMessage{h})
 		}
 	}
 	return slog.New(slog.NewTextHandler(os.Stderr, nil))
+}
+
+// textInMessage appends a record's attributes to its message as key=value,
+// as the text handler prints them, and still passes them on as journal
+// fields. Without it, "journalctl -u pwrd" shows "pwrd failed" and hides the
+// error in a field only -o verbose displays.
+type textInMessage struct{ slog.Handler }
+
+func (h textInMessage) Handle(ctx context.Context, r slog.Record) error {
+	var b strings.Builder
+	b.WriteString(r.Message)
+	r.Attrs(func(a slog.Attr) bool {
+		v := a.Value.String()
+		if strings.ContainsAny(v, " \t\n\"=") || v == "" {
+			v = strconv.Quote(v)
+		}
+		fmt.Fprintf(&b, " %s=%s", a.Key, v)
+		return true
+	})
+	out := slog.NewRecord(r.Time, r.Level, b.String(), r.PC)
+	r.Attrs(func(a slog.Attr) bool { out.AddAttrs(a); return true })
+	return h.Handler.Handle(ctx, out)
+}
+
+func (h textInMessage) WithAttrs(as []slog.Attr) slog.Handler {
+	return textInMessage{h.Handler.WithAttrs(as)}
+}
+
+func (h textInMessage) WithGroup(name string) slog.Handler {
+	return textInMessage{h.Handler.WithGroup(name)}
 }
 
 func run(ctx context.Context, log *slog.Logger, opts options) error {

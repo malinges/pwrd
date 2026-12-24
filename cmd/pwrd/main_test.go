@@ -157,3 +157,30 @@ func TestInvalidConfigStops(t *testing.T) {
 		t.Errorf("run = %v", err)
 	}
 }
+
+// recorder keeps the records it handles.
+type recorder struct{ records *[]slog.Record }
+
+func (r recorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r recorder) Handle(_ context.Context, rec slog.Record) error {
+	*r.records = append(*r.records, rec)
+	return nil
+}
+func (r recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r recorder) WithGroup(string) slog.Handler      { return r }
+
+func TestTextInMessage(t *testing.T) {
+	var records []slog.Record
+	log := slog.New(textInMessage{recorder{&records}})
+	log.Error("pwrd failed", "err", "/etc/pwrd/pwrd.toml: unknown keys:\nfoo", "n", 3)
+	if len(records) != 1 {
+		t.Fatal("no record")
+	}
+	want := `pwrd failed err="/etc/pwrd/pwrd.toml: unknown keys:\nfoo" n=3`
+	if got := records[0].Message; got != want {
+		t.Errorf("message = %q, want %q", got, want)
+	}
+	if records[0].NumAttrs() != 2 {
+		t.Errorf("fields dropped: %d", records[0].NumAttrs())
+	}
+}
