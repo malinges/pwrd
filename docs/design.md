@@ -1,4 +1,4 @@
-# pwrd: power control daemon, design (v25)
+# pwrd: power control daemon, design (v26)
 
 ## Principles
 - Idiomatic at every layer.
@@ -193,13 +193,13 @@
   - **Writable, and nothing else** (static paths, so the unit needs no generator):
     - `/etc/pwrd`, `/var/lib/pwrd`;
     - `ReadWritePaths=/sys/devices/system/cpu/cpufreq`, which covers every policy directory including hotplugged CPUs, with `ReadOnlyPaths=/sys/devices/system/cpu/cpufreq/boost` to keep the global boost file out;
-    - `ReadWritePaths=/sys/firmware/acpi/platform_profile`. pwrd writes the profile through this legacy file, which has a fixed, hardware-independent path, and watches the class file for changes.
+    - `ReadWritePaths=/sys/class/platform-profile/platform-profile-0/profile`, the one handler's class file; systemd resolves the symlink to the device's file. pwrd reads, writes and watches only this file. *Why not the legacy `/sys/firmware/acpi/platform_profile`:* since Linux 6.14 it writes to every handler, so it refuses `custom` with `EINVAL`, a mode that only means something to one handler. pwrd requires exactly one handler at startup, which also keeps the `-0` index stable. *Why exactly one:* pwrd mirrors one firmware's rules; a second handler would be guesswork.
   - **Readable:** the rest of `/sys` (power_supply, DMI, the ACPI tables), `/sys/kernel/debug/ec`, `/usr`, and `/etc` for the bus and polkit configuration. `/home`, `/root`, `/run/user` are inaccessible (`ProtectHome=yes`); `/tmp` and `/dev` are private and empty (`PrivateTmp=yes`, `PrivateDevices=yes`).
   - **Capabilities: none** (`CapabilityBoundingSet=`, `NoNewPrivileges=yes`). pwrd keeps uid 0 only so it can write sysfs files that root owns, which needs no capability. That rules out module loading, raw I/O, ptrace, mounts, overriding file permissions, and more.
   - **Network:** only `AF_UNIX` (D-Bus, journal) and `AF_NETLINK` (uevents); `PrivateNetwork=yes` and `IPAddressDeny=any`.
   - **Kernel and system:** `ProtectKernelModules=yes`, `ProtectKernelLogs=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProtectControlGroups=yes`, `RestrictNamespaces=yes`, `RestrictRealtime=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`, `SystemCallFilter=@system-service`, `SystemCallArchitectures=native`.
   - `ProtectKernelTunables=yes` is on.
-  - **Verified on 2026-12-23** with a transient unit using these exact settings: uid 0 with `CapEff=0`; policy files and the legacy profile writable; global boost, the class profile file, THP, `/proc/sys` and `/etc` blocked; EC and DSDT readable; `/home` hidden.
+  - **Verified on 2026-12-23** with a transient unit using these exact settings: uid 0 with `CapEff=0`; policy files and the legacy profile writable; global boost, the class profile file, THP, `/proc/sys` and `/etc` blocked (the class file has since replaced the legacy one: `test/sandbox.sh` expects the class file writable and the legacy one blocked); EC and DSDT readable; `/home` hidden.
   - **Event delivery verified on 2026-12-23** under `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX AF_NETLINK` and `IPAddressDeny=any`: profile inotify events from Fn+Q and kernel power_supply uevents from plugging and unplugging all arrived inside the sandbox.
   - `test/sandbox.sh` (`make test-integration`, as root) repeats this check with the sandbox settings read from `dist/pwrd.service`, and `systemd-analyze security pwrd` is the final review.
 - `pwrd.service`, aligned with tuned-ppd:

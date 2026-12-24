@@ -126,7 +126,10 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 	}
 
 	root := sysfs.Root(opts.root)
-	profile := sysfs.Profile{Root: root, Log: log}
+	profile, err := sysfs.NewProfile(root, log)
+	if err != nil {
+		return err
+	}
 	eng, err := engine.New(engine.Options{
 		Profile:    profile,
 		Power:      &power.Source{Root: opts.root, Log: log},

@@ -41,7 +41,6 @@ func read(t *testing.T, root, rel string) string {
 // detection falls back to power_supply.
 func fakeRoot(t *testing.T) string {
 	root := t.TempDir()
-	put(t, root, "sys/firmware/acpi/platform_profile", "balanced")
 	put(t, root, "sys/class/platform-profile/platform-profile-0/profile", "balanced")
 	put(t, root, "sys/class/power_supply/ADP0/online", "1")
 	put(t, root, "sys/class/power_supply/ucsi-source-psy-USBC000:001/online", "0")
@@ -113,7 +112,7 @@ func TestDaemon(t *testing.T) {
 	if err := obj.Call(api.Iface+".SetProfile", 0, "performance").Err; err != nil {
 		t.Fatal(err)
 	}
-	if got := read(t, root, "sys/firmware/acpi/platform_profile"); got != "performance" {
+	if got := read(t, root, "sys/class/platform-profile/platform-profile-0/profile"); got != "performance" {
 		t.Errorf("profile file = %s", got)
 	}
 	ppd := client.Object(mirror.Name, mirror.Path)
@@ -125,6 +124,14 @@ func TestDaemon(t *testing.T) {
 	}
 	if st, err := os.ReadFile(opts.state); err != nil || !strings.Contains(string(st), `slim-tip = "performance"`) {
 		t.Errorf("state = %q, %v", st, err)
+	}
+	// The legacy /sys/firmware/acpi/platform_profile refuses custom; the
+	// handler's class file takes it.
+	if err := obj.Call(api.Iface+".SetProfile", 0, "custom").Err; err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, root, "sys/class/platform-profile/platform-profile-0/profile"); got != "custom" {
+		t.Errorf("profile file = %s, want custom", got)
 	}
 
 	cancel()

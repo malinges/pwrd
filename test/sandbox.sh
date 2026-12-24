@@ -38,9 +38,9 @@ for p in /sys/devices/system/cpu/cpufreq/policy*; do
 done
 expect writable "$(try_write /sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference)" "policy0 EPP"
 expect writable "$(try_write /sys/devices/system/cpu/cpufreq/policy0/boost)" "policy0 boost"
-expect writable "$(try_write /sys/firmware/acpi/platform_profile)" "legacy platform profile"
+expect writable "$(try_write /sys/class/platform-profile/platform-profile-0/profile)" "class platform profile"
 expect blocked "$(try_write /sys/devices/system/cpu/cpufreq/boost)" "global boost"
-expect blocked "$(try_write /sys/class/platform-profile/platform-profile-0/profile)" "class platform profile"
+expect blocked "$(try_write /sys/firmware/acpi/platform_profile)" "legacy platform profile"
 expect blocked "$(try_write /sys/kernel/mm/transparent_hugepage/enabled)" "THP"
 expect blocked "$(try_write /proc/sys/vm/swappiness)" "sysctl"
 expect readable "$(readable /sys/kernel/debug/ec/ec0/io)" "EC (needs ec_sys loaded)"

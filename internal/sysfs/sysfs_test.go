@@ -42,45 +42,62 @@ func readFile(t *testing.T, root Root, rel string) string {
 	return v
 }
 
-func profileRoot(t *testing.T) Root {
+const classProfile = "sys/class/platform-profile/platform-profile-0/profile"
+
+// profileRoot has one handler, as on the Legion.
+func profileRoot(t *testing.T) (Root, Profile) {
 	root := Root(t.TempDir())
-	writeFile(t, root, legacyProfile, "balanced")
-	writeFile(t, root, "sys/class/platform-profile/platform-profile-0/profile", "balanced")
-	return root
+	writeFile(t, root, classProfile, "balanced")
+	p, err := NewProfile(root, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, p
 }
 
 func TestProfileReadWrite(t *testing.T) {
-	root := profileRoot(t)
-	p := Profile{Root: root, Log: slog.Default()}
+	root, p := profileRoot(t)
 	if v, err := p.Read(); err != nil || v != core.Balanced {
 		t.Fatalf("Read = %v, %v", v, err)
 	}
-	if err := p.Write(core.MaxPower); err != nil {
+	// custom is the profile the legacy file refuses.
+	if err := p.Write(core.Custom); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, root, legacyProfile); got != "max-power" {
+	if got := readFile(t, root, classProfile); got != "custom" {
 		t.Errorf("file = %q", got)
 	}
-	writeFile(t, root, legacyProfile, "turbo")
+	writeFile(t, root, classProfile, "turbo")
 	if _, err := p.Read(); err == nil {
 		t.Error("unknown value accepted")
 	}
-	os.Remove(root.path(legacyProfile))
+	os.Remove(root.path(classProfile))
 	if err := p.Write(core.Balanced); err == nil {
 		t.Error("Write created a missing sysfs file")
 	}
 }
 
+func TestNewProfileWantsOneHandler(t *testing.T) {
+	none := Root(t.TempDir())
+	two := Root(t.TempDir())
+	writeFile(t, two, classProfile, "balanced")
+	writeFile(t, two, "sys/class/platform-profile/platform-profile-1/profile", "balanced")
+	for name, root := range map[string]Root{"none": none, "two": two} {
+		if _, err := NewProfile(root, slog.Default()); err == nil {
+			t.Errorf("%s: NewProfile succeeded", name)
+		}
+	}
+}
+
 func TestProfileSubscribe(t *testing.T) {
-	root := profileRoot(t)
-	p := Profile{Root: root, Log: slog.Default()}
+	root, p := profileRoot(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	events := make(chan struct{}, 10)
 	if err := p.Subscribe(ctx, func() { events <- struct{}{} }); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, root, "sys/class/platform-profile/platform-profile-0/profile", "performance")
+	writeFile(t, root, classProfile, "performance")
 	select {
 	case <-events:
 	case <-time.After(5 * time.Second):
@@ -91,18 +108,11 @@ func TestProfileSubscribe(t *testing.T) {
 	for len(events) > 0 {
 		<-events
 	}
-	writeFile(t, root, "sys/class/platform-profile/platform-profile-0/profile", "balanced")
+	writeFile(t, root, classProfile, "balanced")
 	select {
 	case <-events:
 		t.Fatal("notified after cancel")
 	case <-time.After(100 * time.Millisecond):
-	}
-}
-
-func TestProfileSubscribeNoHandler(t *testing.T) {
-	root := Root(t.TempDir())
-	if err := (Profile{Root: root}).Subscribe(context.Background(), func() {}); err == nil {
-		t.Error("Subscribe without a handler succeeded")
 	}
 }
 
