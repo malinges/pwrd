@@ -51,7 +51,7 @@
     - `ADPI`=1 means USB-C only.
     - `ADPT`=0 with `APTS`=3 means a USB-C charger that's connected but too weak, and the firmware runs on battery. pwrd reports it as a distinct source: battery rules apply, and the UI can say "charger too weak".
     - Byte 0x50 is the adapter's wattage, confirmed by a second USB-C combo: 94 at 4.7 A (≈ 94 W), 100 at 5 A, 245 for the slim tip, 0 when refused or on battery. pwrd can report it directly, which gives the planned high-power vs low-power charger tiers.
-    - `DGDF` (0xBA) is the firmware's **dGPU** power-limit level, not the CPU's. EC query `_Q1E` sends NVIDIA notification `0xD1 + DGDF` to the GPU. Measured: 0 for the slim tip, 2 for 100 W USB-C, 3 for 94 W USB-C. Expose it read-only for status, since pwrd doesn't control it. Whether the firmware also lowers the **CPU** limits on weaker chargers hasn't been measured. See the open questions.
+    - `DGDF` (0xBA) is the firmware's **dGPU** power-limit level, not the CPU's. EC query `_Q1E` sends NVIDIA notification `0xD1 + DGDF` to the GPU. Measured: 0 for the slim tip, 2 for 100 W USB-C, 3 for 94 W USB-C. Expose it read-only for status, since pwrd doesn't control it. The firmware also tiers the **CPU** limits by charger; see the firmware model.
     - Working decode of `APTS` (the value the WMI adapter-type query returns): 0 = none or slim tip, 2 = USB-C accepted, 3 = USB-C refused.
   - *Why:* sysfs power_supply can't tell "USB-C only" from "USB-C + slim tip", but the EC can, with one reading of its state.
   - EC fields send no notification of their own. pwrd re-reads them on every power_supply uevent and on the resync. *Why:* every measured adapter change, including adding the slim tip while USB-C is in, sent at least one uevent.
@@ -77,7 +77,6 @@
     - *Why:* USB-C only is the common case behind that reading. Getting "both" wrong only costs performance until USB-C is unplugged, whereas the opposite guess would advertise modes the firmware won't honour in the common case.
   - Status exposes `PowerSourceDetection` (`ec` or `fallback`), and the fallback is logged once with its reason. *Why:* a BIOS update that disables EC detection must not go unnoticed.
   - The EC read sits behind the PowerSource `Sensor` port, in its own adapter, which works as an anti-corruption layer: offsets specific to this model never leave it.
-  - Byte 0x50 looks like the adapter's rated wattage (100 for USB-C, 245 for the slim tip, 0 on battery). It could later give the "high-power vs low-power charger" distinction.
 - A source change only counts once the reading has been stable for about 2 s. *Why:* USB-C takes about 1 s to bring both signals up and sends a burst of uevents.
 - **Allowed modes:** the slim-tip charger allows all of them. USB-C and battery allow only low-power and balanced.
 - **Sources:** `battery`, `usb-c-refused` (connected, refused by the firmware), `usb-c` and `slim-tip` (with or without USB-C). The CPU mapping and the per-source memory use three **tiers**, `battery`, `usb-c` and `slim-tip`, with `usb-c-refused` in the battery tier. *Why:* a refused charger behaves exactly like battery, so a separate column could only drift out of sync, while status still names it.
@@ -157,7 +156,7 @@
   - **Format** (`docs/examples/pwrd.toml` is the annotated default): `version`, `battery_aware`, `remember_profile`, then one `[profiles.<profile>]` table per platform profile with all five settings, and optional `[profiles.<profile>.<tier>]` sub-tables overriding some of them. A missing profile table keeps its built-in default. A sub-table for a tier that never runs the profile (performance on battery) is an error. *Why:* the common case stays short, nothing merges implicitly inside a table, and a setting that could never take effect is caught at validation instead of silently ignored.
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
-  - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`,.
+  - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`.
 - **State:** `/var/lib/pwrd/state.toml` holds what the daemon learns: the last manual selection and the remembered profile per source (`StateDirectory=`).
   - **TOML** too, through the same strict decoder. *Why:* one format, one decoding path, one set of tests. JSON's only advantage was needing no dependency, and the config already brings in the TOML library.
   - *Why split config from state:* the FHS separates configuration from runtime state, and it keeps your config free of daemon churn.
@@ -255,7 +254,7 @@
   - **The firmware re-applies all limits on a charger change.** A ryzenadj fast limit of 78 W and Tctl of 95 °C were replaced by the firmware's values after switching chargers.
   - ryzenadj's STAPM (`-a`) and slow (`-c`) settings didn't take effect on this chip; fast (`-b`) and Tctl (`-f`) did.
   - The `lenovo-wmi-other` PPT attributes (70/75/80) don't follow any of this. They're most likely custom mode's settings, not the live limits.
-- The raw log is in the session scratchpad. Copy it to `testdata/` as uevent golden files when the repo is created.
+- The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
 
 ## Planned: config inheritance
 Replaces the fixed tiers in the config with lookup chains. Agreed, not implemented yet.
@@ -263,8 +262,10 @@ Replaces the fixed tiers in the config with lookup chains. Agreed, not implement
 - **Source chains:** `usb-c-refused` → `battery` → (none); `usb-c` → `charger`; `slim-tip` → `charger`. `charger` matches `usb-c` and `slim-tip` only; a refused charger isn't one.
 - **Precedence: the closer source match wins; at the same source level, the specific profile beats `default`.** A cell (profile, source) resolves each key by the first table that sets it, in this order (example for balanced on `usb-c-refused`): `balanced.usb-c-refused`, `default.usb-c-refused`, `balanced.battery`, `default.battery`, `balanced`, `default`, then the built-in defaults. *Why:* a source table states a condition and a profile table a default, so a global rule such as `default.battery` with `boost = false` holds unless a profile says otherwise for that same source.
 - **Partial tables everywhere:** the built-in defaults end every chain, so no table must set all five keys.
-- **Validation runs on every resolved cell,** and an error names the cell and the tables its values came from (a `governor = "performance"` inherited with a child's `epp = "balance_power"`, say). Explicit tables for cells the firmware never runs (`performance.battery`) stay errors; inherited values reaching such cells are harmless.
+- **Validation runs on every resolved cell,** and an error names the cell and the tables its values came from (a `governor = "performance"` inherited with a child's `epp = "balance_power"`, say). Inherited values reaching a cell the firmware never runs are harmless.
 - **`pwrctl config show --resolved`** prints the resolved table for every (profile, source) and where each value came from. *Why:* key-level merging across two axes is otherwise hard to trace.
+- **`battery_aware = false`** resolves every cell as if the source were `slim-tip`, so source tables for `battery`, `usb-c-refused` and `usb-c` are ignored. *Why:* the same meaning as today's "always use the slim-tip entry", and ppd's, where the drivers stop tracking battery.
+- **An explicit table is an error only if no source it matches runs that profile:** `custom.charger` is valid because the slim tip runs custom; `custom.usb-c` and `performance.battery` are errors.
 - **Memory is unchanged:** a refused charger keeps sharing battery's remembered profile. *Why:* the firmware runs it exactly as battery, and separate memories would make plugging a useless charger switch profiles.
 
 ## Open questions
