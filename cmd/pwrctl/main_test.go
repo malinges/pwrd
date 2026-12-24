@@ -60,13 +60,30 @@ func TestSetAndStatus(t *testing.T) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
 	}
+	status := out.String()
+	out.Reset()
+	if err := c.run(nil); err != nil || out.String() != status {
+		t.Errorf("pwrctl with no command = %q, %v; want the status", out, err)
+	}
+	out.Reset()
+	if err := c.run([]string{"override"}); err != nil || out.String() != "epp=performance boost=false (active)\n" {
+		t.Errorf("override = %q, %v", out, err)
+	}
 	if err := c.run([]string{"override", "clear"}); err != nil {
 		t.Fatal(err)
+	}
+	out.Reset()
+	if err := c.run([]string{"override"}); err != nil || out.String() != "none\n" {
+		t.Errorf("override after clear = %q, %v", out, err)
+	}
+	out.Reset()
+	if err := c.run([]string{"help"}); err != nil || out.String() != usage {
+		t.Errorf("help = %q, %v", out, err)
 	}
 	if err := c.run([]string{"set", "turbo"}); err == nil {
 		t.Error("set turbo succeeded")
 	}
-	for _, args := range [][]string{nil, {"set"}, {"frobnicate"}, {"config"}, {"config", "show", "--all"}} {
+	for _, args := range [][]string{{"set"}, {"frobnicate"}, {"status", "x"}, {"config", "show", "--resolved"}, {"config", "frob"}, {"help", "x"}} {
 		if err := c.run(args); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -98,13 +115,16 @@ func TestConfigEdit(t *testing.T) {
 		t.Errorf("saved %q", configs)
 	}
 	out.Reset()
-	if err := c.run([]string{"config", "show"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
-		t.Errorf("show = %q, %v", out, err)
+	for _, args := range [][]string{{"config"}, {"config", "show"}} {
+		out.Reset()
+		if err := c.run(args); err != nil || !strings.HasPrefix(out.String(), "# mine") {
+			t.Errorf("%v = %q, %v", args, out, err)
+		}
 	}
 	out.Reset()
-	if err := c.run([]string{"config", "show", "--resolved"}); err != nil ||
+	if err := c.run([]string{"config", "resolve"}); err != nil ||
 		!strings.Contains(out.String(), "battery_aware is off") || !strings.Contains(out.String(), "[balanced]\ngovernor") {
-		t.Errorf("show --resolved = %q, %v", out, err)
+		t.Errorf("config resolve = %q, %v", out, err)
 	}
 }
 

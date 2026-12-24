@@ -3,20 +3,27 @@
 .SH NAME
 pwrctl \- control the pwrd power control daemon
 .SH SYNOPSIS
-.B pwrctl status
+.B pwrctl
+.RB [ status ]
 .br
 .B pwrctl set
 .I profile
+.br
+.B pwrctl override
 .br
 .B pwrctl override
 .IR key = value ...
 .br
 .B pwrctl override clear
 .br
-.B pwrctl config show
-.RB [ \-\-resolved ]
+.B pwrctl config
+.RB [ show ]
+.br
+.B pwrctl config resolve
 .br
 .B pwrctl config edit
+.br
+.B pwrctl help
 .SH DESCRIPTION
 .B pwrctl
 talks to
@@ -26,7 +33,7 @@ the active local session has without a password.
 .SH COMMANDS
 .TP
 .B status
-Show the profile the firmware runs and the one selected, the profiles
+The default command. Show the profile the firmware runs and the one selected, the profiles
 available on the current power source, the power source and how it was
 detected, the CPU settings applied, and any override, hold or error.
 .TP
@@ -41,6 +48,11 @@ or
 like pressing Fn+Q. This releases holds taken by programs and clears the
 override. On battery and USB-C the firmware runs balanced instead of
 performance, max-power or custom, until the slim-tip charger is plugged in.
+.TP
+.B override
+Show the override, and whether a hold suspends it, or
+.B none
+if there is none.
 .TP
 .BI override " key" = value ...
 Set temporary CPU settings over the configured ones, until the next profile
@@ -58,10 +70,10 @@ A program's hold suspends the override until it ends.
 .B override clear
 Remove the override.
 .TP
-.B config show
+.BR config " [" show ]
 Print the configuration.
 .TP
-.B config show \-\-resolved
+.B config resolve
 Print the CPU settings of each profile on each power source the firmware runs
 it on, each with a comment naming the table it comes from (see
 .BR pwrd.toml (5)).
@@ -79,13 +91,18 @@ On exit it is validated, saved as written and applied. If it is invalid,
 pwrctl shows why and offers to edit again. If someone else changed the
 configuration meanwhile, nothing is saved and the edit is kept in a
 temporary file.
+.TP
+.B help
+Show a summary of the commands.
 .SH EXIT STATUS
 0 on success, 1 on failure, 2 on a usage error.
 .SH EXAMPLES
 .EX
+pwrctl
 pwrctl set performance
 pwrctl override epp=balance_power boost=off
 pwrctl override clear
+pwrctl config resolve
 .EE
 .SH SEE ALSO
 .BR pwrd (8),

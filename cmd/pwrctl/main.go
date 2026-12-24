@@ -19,20 +19,23 @@ import (
 	"github.com/malinges/pwrd/internal/config"
 )
 
-const usage = `usage: pwrctl <command>
+const usage = `usage: pwrctl [<command>]
 
 commands:
   status                     show the profile, power source and CPU settings
+                             (the default)
   set <profile>              select low-power, balanced, performance, max-power or custom
+  override                   show the override
   override <key=value>...    set temporary CPU settings (governor, epp, boost,
                              min_freq, max_freq) until the next profile or
                              power source change
   override clear             remove them
-  config show                print the config
-  config show --resolved     print the CPU settings of each profile on each
+  config [show]              print the config
+  config resolve             print the CPU settings of each profile on each
                              power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
+  help                       show this help
 `
 
 func main() {
@@ -69,13 +72,18 @@ type client struct {
 
 func (c client) run(args []string) error {
 	if len(args) == 0 {
-		return errUsage
+		return c.status()
 	}
 	switch cmd, rest := args[0], args[1:]; {
+	case cmd == "help" && len(rest) == 0:
+		_, err := fmt.Fprint(c.stdout, usage)
+		return err
 	case cmd == "status" && len(rest) == 0:
 		return c.status()
 	case cmd == "set" && len(rest) == 1:
 		return c.call("SetProfile", rest[0]).Err
+	case cmd == "override" && len(rest) == 0:
+		return c.showOverride()
 	case cmd == "override" && len(rest) == 1 && rest[0] == "clear":
 		return c.call("ClearOverride").Err
 	case cmd == "override" && len(rest) > 0:
@@ -84,13 +92,13 @@ func (c client) run(args []string) error {
 			return err
 		}
 		return c.call("SetOverride", settings).Err
-	case cmd == "config" && len(rest) == 1 && rest[0] == "show":
+	case cmd == "config" && (len(rest) == 0 || len(rest) == 1 && rest[0] == "show"):
 		text, _, err := c.getConfig()
 		if err == nil {
 			fmt.Fprint(c.stdout, text)
 		}
 		return err
-	case cmd == "config" && len(rest) == 2 && rest[0] == "show" && rest[1] == "--resolved":
+	case cmd == "config" && len(rest) == 1 && rest[0] == "resolve":
 		return c.showResolved()
 	case cmd == "config" && len(rest) == 1 && rest[0] == "edit":
 		return c.editConfig()
@@ -127,9 +135,41 @@ func parseOverride(args []string) (map[string]dbus.Variant, error) {
 	return out, nil
 }
 
-func (c client) status() error {
+func (c client) props() (map[string]dbus.Variant, error) {
 	var props map[string]dbus.Variant
-	if err := c.obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, api.Iface).Store(&props); err != nil {
+	err := c.obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, api.Iface).Store(&props)
+	return props, err
+}
+
+// overrideText describes the override, and false if there is none.
+func overrideText(props map[string]dbus.Variant) (string, bool) {
+	o := props["Override"].Value().(map[string]dbus.Variant)
+	if len(o) == 0 {
+		return "", false
+	}
+	state := "active"
+	if !props["OverrideActive"].Value().(bool) {
+		state = "suspended by a hold"
+	}
+	return fmt.Sprintf("%s (%s)", formatSettings(o), state), true
+}
+
+func (c client) showOverride() error {
+	props, err := c.props()
+	if err != nil {
+		return err
+	}
+	text, ok := overrideText(props)
+	if !ok {
+		text = "none"
+	}
+	_, err = fmt.Fprintln(c.stdout, text)
+	return err
+}
+
+func (c client) status() error {
+	props, err := c.props()
+	if err != nil {
 		return err
 	}
 	s := func(k string) any { return props[k].Value() }
@@ -146,12 +186,8 @@ func (c client) status() error {
 	}
 	fmt.Fprintf(w, "source:    %s (detected by %s)\n", source, detection)
 	fmt.Fprintf(w, "cpu:       %s\n", formatSettings(s("Cpu").(map[string]dbus.Variant)))
-	if o := s("Override").(map[string]dbus.Variant); len(o) > 0 {
-		state := "active"
-		if !s("OverrideActive").(bool) {
-			state = "suspended by a hold"
-		}
-		fmt.Fprintf(w, "override:  %s (%s)\n", formatSettings(o), state)
+	if o, ok := overrideText(props); ok {
+		fmt.Fprintf(w, "override:  %s\n", o)
 	}
 	for _, h := range s("Holds").([]map[string]dbus.Variant) {
 		fmt.Fprintf(w, "hold:      %v by %v (%v)\n", h["Profile"].Value(), h["ApplicationId"].Value(), h["Reason"].Value())

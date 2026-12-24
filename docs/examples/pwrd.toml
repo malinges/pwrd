@@ -3,7 +3,7 @@
 # This example is the built-in default, which matches power-profiles-daemon's
 # amd_pstate mapping with no frequency cap. Without this file pwrd behaves the
 # same. Edit it with "pwrctl config edit", which validates it and keeps your
-# comments, and check the result with "pwrctl config show --resolved".
+# comments, and check the result with "pwrctl config resolve".
 
 version = 1
 
