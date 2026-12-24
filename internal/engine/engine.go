@@ -57,12 +57,12 @@ type Engine struct {
 	config core.Config
 
 	// Owned by the Run goroutine.
-	s            core.State
-	power        PowerReading
-	configText   []byte
-	revision     string
-	memoryDirty  bool
-	lastCPU      core.CPUSettings
+	s           core.State
+	power       PowerReading
+	configText  []byte
+	revision    string
+	memoryDirty bool
+	lastCPU     core.CPUSettings
 	// cpuUnmanaged says why the CPU settings aren't applied; nil when they are.
 	cpuUnmanaged error
 	lastErr      error
