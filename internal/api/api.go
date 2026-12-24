@@ -250,7 +250,7 @@ func (m methods) SetProfile(sender dbus.Sender, name string) *dbus.Error {
 	if err != nil {
 		return bus.Errorf(bus.ErrInvalidArgs, "%v", err)
 	}
-	caller := core.Caller{Interface: Iface, Client: bus.Client(ctx, m.a.conn, sender)}
+	caller := core.Caller{Interface: Iface, Client: bus.CallerName(ctx, m.a.conn, sender)}
 	return dbusError(m.a.eng.SetProfile(ctx, p, caller))
 }
 

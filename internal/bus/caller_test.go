@@ -15,7 +15,7 @@ import (
 	"github.com/malinges/pwrd/internal/bus/bustest"
 )
 
-func TestClient(t *testing.T) {
+func TestCallerName(t *testing.T) {
 	addr := bustest.Start(t)
 	server, client := bustest.Connect(t, addr), bustest.Connect(t, addr)
 	comm, err := os.ReadFile("/proc/self/comm")
@@ -23,10 +23,10 @@ func TestClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := fmt.Sprintf("%s[%d]", strings.TrimSpace(string(comm)), os.Getpid())
-	if got := bus.Client(context.Background(), server, dbus.Sender(client.Names()[0])); got != want {
+	if got := bus.CallerName(context.Background(), server, dbus.Sender(client.Names()[0])); got != want {
 		t.Errorf("Client = %q, want %q", got, want)
 	}
-	if got := bus.Client(context.Background(), server, ":1.9999"); got != ":1.9999" {
+	if got := bus.CallerName(context.Background(), server, ":1.9999"); got != ":1.9999" {
 		t.Errorf("Client of a vanished sender = %q, want its unique name", got)
 	}
 }

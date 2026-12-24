@@ -11,11 +11,11 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-// Client describes the program behind sender for people, as "name[pid]",
+// CallerName describes the program behind sender for people, as "name[pid]",
 // the journal's form. It asks the bus for the PID while the call is being
 // handled, so the caller still exists; the name comes from /proc. When either
 // can't be read, it says what is known: "pid N", or the unique bus name.
-func Client(ctx context.Context, conn *dbus.Conn, sender dbus.Sender) string {
+func CallerName(ctx context.Context, conn *dbus.Conn, sender dbus.Sender) string {
 	var pid uint32
 	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixProcessID", 0, string(sender)).Store(&pid); err != nil {
 		return string(sender)
