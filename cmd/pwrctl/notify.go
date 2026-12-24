@@ -116,6 +116,6 @@ func (n *desktopNotifier) show() error {
 	hints := map[string]dbus.Variant{"urgency": dbus.MakeVariant(byte(1))}
 	return n.obj.Call("org.freedesktop.Notifications.Notify", 0,
 		"pwrd", n.id, "battery-caution", "Charger refused",
-		"The USB-C charger is too weak: the laptop runs on battery.",
+		"The connected USB-C charger is too weak: the laptop runs on battery.",
 		[]string{}, hints, int32(-1)).Store(&n.id)
 }
