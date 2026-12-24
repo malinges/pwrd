@@ -185,23 +185,68 @@ func Format(c core.Config) []byte {
 }
 
 func writePatch(b *strings.Builder, p core.CPUPatch) {
+	for _, l := range settingLines(p) {
+		b.WriteString(l + "\n")
+	}
+}
+
+// settingLines renders each setting p sets as a "key = value" line, in the
+// order governor, epp, boost, min_freq, max_freq.
+func settingLines(p core.CPUPatch) []string {
+	var out []string
 	if p.Governor != nil {
-		fmt.Fprintf(b, "governor = %q\n", p.Governor.String())
+		out = append(out, fmt.Sprintf("governor = %q", p.Governor.String()))
 	}
 	if p.EPP != nil {
-		fmt.Fprintf(b, "epp = %q\n", p.EPP.String())
+		out = append(out, fmt.Sprintf("epp = %q", p.EPP.String()))
 	}
 	if p.Boost != nil {
-		fmt.Fprintf(b, "boost = %t\n", *p.Boost)
+		out = append(out, fmt.Sprintf("boost = %t", *p.Boost))
 	}
 	if p.MinFreq != nil {
-		fmt.Fprintf(b, "min_freq = %q\n", p.MinFreq.String())
+		out = append(out, fmt.Sprintf("min_freq = %q", p.MinFreq.String()))
 	}
 	if p.MaxFreq != nil {
 		if khz, ok := p.MaxFreq.KHz(); ok {
-			fmt.Fprintf(b, "max_freq = %d\n", khz)
+			out = append(out, fmt.Sprintf("max_freq = %d", khz))
 		} else {
-			b.WriteString("max_freq = \"max\"\n")
+			out = append(out, `max_freq = "max"`)
 		}
 	}
+	return out
+}
+
+// FormatResolved renders the settings pwrd applies for each profile on each
+// power source that runs it, with the table each setting comes from. It
+// reads like pwrd.toml but is not one: [balanced.usb-c-refused] is a cell,
+// not a table. With battery_aware off the source makes no difference, so
+// there is one block per profile.
+func FormatResolved(c core.Config) []byte {
+	var b strings.Builder
+	b.WriteString("# The CPU settings pwrd applies, resolved from the config.\n")
+	if !c.BatteryAware {
+		b.WriteString("# battery_aware is off: they are the same on every power source.\n")
+	}
+	for _, p := range core.Profiles {
+		for _, s := range core.Sources {
+			if !s.Allows(p) {
+				continue
+			}
+			r := c.Resolved(p, s)
+			if c.BatteryAware {
+				fmt.Fprintf(&b, "\n[%s.%s]\n", p, s)
+			} else {
+				fmt.Fprintf(&b, "\n[%s]\n", p)
+			}
+			cpu, o := r.CPU, r.Origins
+			lines := settingLines(core.CPUPatch{Governor: &cpu.Governor, EPP: &cpu.EPP, Boost: &cpu.Boost, MinFreq: &cpu.MinFreq, MaxFreq: &cpu.MaxFreq})
+			for i, origin := range []core.Origin{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq} {
+				fmt.Fprintf(&b, "%-30s # from %s\n", lines[i], origin)
+			}
+			if !c.BatteryAware {
+				break
+			}
+		}
+	}
+	return []byte(b.String())
 }

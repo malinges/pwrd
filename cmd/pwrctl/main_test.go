@@ -66,7 +66,7 @@ func TestSetAndStatus(t *testing.T) {
 	if err := c.run([]string{"set", "turbo"}); err == nil {
 		t.Error("set turbo succeeded")
 	}
-	for _, args := range [][]string{nil, {"set"}, {"frobnicate"}, {"config"}} {
+	for _, args := range [][]string{nil, {"set"}, {"frobnicate"}, {"config"}, {"config", "show", "--all"}} {
 		if err := c.run(args); !errors.Is(err, errUsage) {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -100,6 +100,11 @@ func TestConfigEdit(t *testing.T) {
 	out.Reset()
 	if err := c.run([]string{"config", "show"}); err != nil || !strings.HasPrefix(out.String(), "# mine") {
 		t.Errorf("show = %q, %v", out, err)
+	}
+	out.Reset()
+	if err := c.run([]string{"config", "show", "--resolved"}); err != nil ||
+		!strings.Contains(out.String(), "battery_aware is off") || !strings.Contains(out.String(), "[balanced]\ngovernor") {
+		t.Errorf("show --resolved = %q, %v", out, err)
 	}
 }
 

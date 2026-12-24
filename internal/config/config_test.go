@@ -179,6 +179,35 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+func TestFormatResolved(t *testing.T) {
+	text := "version = 1\n[profiles.default]\nmax_freq = 4000000\n[profiles.balanced.usb-c-refused]\nepp = \"power\"\n"
+	got := string(FormatResolved(mustParse(t, []byte(text))))
+	for _, want := range []string{
+		`[balanced.usb-c-refused]
+governor = "powersave"         # from built-in balanced
+epp = "power"                  # from balanced.usb-c-refused
+boost = true                   # from built-in default
+min_freq = "lowest_nonlinear"  # from built-in default
+max_freq = 4000000             # from default
+`,
+		"[custom.slim-tip]\ngovernor = \"performance\"       # from built-in default\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("FormatResolved lacks:\n%s\ngot:\n%s", want, got)
+		}
+	}
+	// One block per cell the firmware runs: 2 profiles on 4 sources, and 3 on slim-tip only.
+	if n := strings.Count(got, "\n["); n != 11 {
+		t.Errorf("%d blocks, want 11", n)
+	}
+
+	off := string(FormatResolved(mustParse(t, []byte(strings.Replace(text, "version = 1\n", "version = 1\nbattery_aware = false\n", 1)))))
+	if n := strings.Count(off, "\n["); n != len(core.Profiles) || !strings.Contains(off, "[balanced]\ngovernor") ||
+		!strings.Contains(off, `epp = "balance_performance"    # from built-in balanced`) {
+		t.Errorf("battery_aware off:\n%s", off)
+	}
+}
+
 func genPatch(t *rapid.T) core.CPUPatch {
 	var p core.CPUPatch
 	if rapid.Bool().Draw(t, "setGov") {

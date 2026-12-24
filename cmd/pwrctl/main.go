@@ -16,6 +16,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"github.com/malinges/pwrd/internal/api"
+	"github.com/malinges/pwrd/internal/config"
 )
 
 const usage = `usage: pwrctl <command>
@@ -28,6 +29,8 @@ commands:
                              power source change
   override clear             remove them
   config show                print the config
+  config show --resolved     print the CPU settings of each profile on each
+                             power source, and where each one comes from
   config edit                edit the config in $VISUAL or $EDITOR; it is
                              validated before it is saved
 `
@@ -87,6 +90,8 @@ func (c client) run(args []string) error {
 			fmt.Fprint(c.stdout, text)
 		}
 		return err
+	case cmd == "config" && len(rest) == 2 && rest[0] == "show" && rest[1] == "--resolved":
+		return c.showResolved()
 	case cmd == "config" && len(rest) == 1 && rest[0] == "edit":
 		return c.editConfig()
 	}
@@ -170,6 +175,21 @@ func formatSettings(d map[string]dbus.Variant) string {
 func (c client) getConfig() (text, rev string, err error) {
 	err = c.call("GetConfig").Store(&text, &rev)
 	return text, rev, err
+}
+
+// showResolved parses the daemon's config with the daemon's own code, so it
+// resolves exactly as pwrd does.
+func (c client) showResolved() error {
+	text, _, err := c.getConfig()
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Parse([]byte(text))
+	if err != nil {
+		return fmt.Errorf("pwrd's config: %w", err)
+	}
+	_, err = c.stdout.Write(config.FormatResolved(cfg))
+	return err
 }
 
 // editConfig opens the config in an editor and submits it, offering to edit
