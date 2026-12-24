@@ -1,0 +1,77 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PWRD 8 2026-12-23 pwrd "System Administration"
+.SH NAME
+pwrd \- power control daemon
+.SH SYNOPSIS
+.B pwrd
+.RB [ \-config
+.IR file ]
+.RB [ \-state
+.IR file ]
+.RB [ \-root
+.IR dir ]
+.SH DESCRIPTION
+.B pwrd
+watches the platform profile and the power source, and applies the CPU
+settings (governor, EPP, boost, minimum and maximum frequency) configured for
+what the firmware runs. It remembers the profile chosen on each power source
+and restores it when that source comes back.
+.PP
+On the slim-tip charger the firmware runs every mode. On battery and USB-C it
+only runs low-power and balanced, and runs balanced whatever else is
+selected; pwrd applies the settings for the mode actually running.
+.PP
+pwrd serves its own D-Bus interface,
+.B io.github.malinges.Pwrd1
+on the system bus, used by
+.BR pwrctl (1).
+It also serves power-profiles-daemon's API
+.RB ( org.freedesktop.UPower.PowerProfiles
+and
+.BR net.hadess.PowerProfiles ),
+so its clients, such as
+.BR powerprofilesctl (1),
+keep working. power-profiles-daemon must stay installed, for powerprofilesctl
+and its D-Bus and polkit files, but its service must be masked.
+.PP
+pwrd is started by
+.BR pwrd.service .
+It logs to the journal.
+.SH OPTIONS
+These exist for tests and development; the defaults are what the service
+uses.
+.TP
+.BI \-config " file"
+The configuration file. Default:
+.IR /etc/pwrd/pwrd.toml .
+.TP
+.BI \-state " file"
+The state file. Default:
+.IR /var/lib/pwrd/state.toml .
+.TP
+.BI \-root " dir"
+The root under which sysfs and debugfs are read. Default:
+.IR / .
+.SH POWER SOURCE DETECTION
+On the Legion Pro 5 16ADR10, pwrd reads the charger type and wattage from the
+embedded controller through the
+.B ec_sys
+module, read-only; the unit loads it through
+.BR modprobe@ec_sys.service .
+Elsewhere, or if the BIOS changes the ACPI tables, pwrd falls back to sysfs
+power_supply, which can't tell USB-C alone from USB-C with the slim-tip
+charger.
+.B pwrctl status
+shows which method is used, and why.
+.SH FILES
+.TP
+.I /etc/pwrd/pwrd.toml
+Configuration; see
+.BR pwrd.toml (5).
+.TP
+.I /var/lib/pwrd/state.toml
+The profile remembered per power source.
+.SH SEE ALSO
+.BR pwrctl (1),
+.BR pwrd.toml (5),
+.BR powerprofilesctl (1)

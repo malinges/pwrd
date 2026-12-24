@@ -1,0 +1,85 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PWRCTL 1 2026-12-23 pwrd "User Commands"
+.SH NAME
+pwrctl \- control the pwrd power control daemon
+.SH SYNOPSIS
+.B pwrctl status
+.br
+.B pwrctl set
+.I profile
+.br
+.B pwrctl override
+.IR key = value ...
+.br
+.B pwrctl override clear
+.br
+.B pwrctl config show
+.br
+.B pwrctl config edit
+.SH DESCRIPTION
+.B pwrctl
+talks to
+.BR pwrd (8)
+over D-Bus. Changing anything needs the matching polkit authorization, which
+the active local session has without a password.
+.SH COMMANDS
+.TP
+.B status
+Show the profile the firmware runs and the one selected, the profiles
+available on the current power source, the power source and how it was
+detected, the CPU settings applied, and any override, hold or error.
+.TP
+.BI set " profile"
+Select
+.BR low-power ,
+.BR balanced ,
+.BR performance ,
+.B max-power
+or
+.BR custom ,
+like pressing Fn+Q. This releases holds taken by programs and clears the
+override. On battery and USB-C the firmware runs balanced instead of
+performance, max-power or custom, until the slim-tip charger is plugged in.
+.TP
+.BI override " key" = value ...
+Set temporary CPU settings over the configured ones, until the next profile
+or power source change. Keys are
+.BR governor ,
+.BR epp ,
+.BR boost ,
+.B min_freq
+and
+.BR max_freq ,
+with the values of
+.BR pwrd.toml (5).
+A program's hold suspends the override until it ends.
+.TP
+.B override clear
+Remove the override.
+.TP
+.B config show
+Print the configuration.
+.TP
+.B config edit
+Open the configuration in
+.B $VISUAL
+or
+.B $EDITOR
+(default
+.BR vi ).
+On exit it is validated, saved as written and applied. If it is invalid,
+pwrctl shows why and offers to edit again. If someone else changed the
+configuration meanwhile, nothing is saved and the edit is kept in a
+temporary file.
+.SH EXIT STATUS
+0 on success, 1 on failure, 2 on a usage error.
+.SH EXAMPLES
+.EX
+pwrctl set performance
+pwrctl override epp=balance_power boost=off
+pwrctl override clear
+.EE
+.SH SEE ALSO
+.BR pwrd (8),
+.BR pwrd.toml (5),
+.BR powerprofilesctl (1)

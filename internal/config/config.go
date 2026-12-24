@@ -178,7 +178,7 @@ func parseMaxFreq(v any) (core.MaxFreq, error) {
 	}
 }
 
-const header = `# pwrd configuration. See pwrd.toml(5) and docs/design.md.
+const header = `# pwrd configuration. See pwrd.toml(5).
 # Written by pwrd: comments are lost when pwrd rewrites this file after an API
 # change. "pwrctl config edit" saves your text as is.
 `

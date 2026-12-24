@@ -1,0 +1,126 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.TH PWRD.TOML 5 2026-12-23 pwrd "File Formats"
+.SH NAME
+pwrd.toml \- pwrd configuration
+.SH SYNOPSIS
+.I /etc/pwrd/pwrd.toml
+.SH DESCRIPTION
+.B pwrd
+maps the platform profile the firmware runs, and the power source, to CPU
+settings. This file holds that mapping. It is optional: without it, pwrd uses
+built-in defaults that match power-profiles-daemon's amd_pstate mapping, with
+no frequency cap.
+.PP
+Change it with
+.BR "pwrctl config edit" ,
+which validates the text and saves it as written, comments included, then
+applies it at once. pwrd does not watch the file: a hand edit takes effect at
+the next start, and pwrd refuses to start if the file is invalid. pwrd itself
+rewrites the file in canonical form, without comments, when a setting is
+changed through D-Bus (for example
+.BR "powerprofilesctl configure-battery-aware" ).
+.PP
+The file is TOML. Unknown keys are errors.
+.SH TOP-LEVEL KEYS
+.TP
+.BR version " (integer, required)"
+The format version. Only
+.B 1
+is supported.
+.TP
+.BR battery_aware " (boolean, default true)"
+When false, CPU settings ignore the power source and always use the slim-tip
+values. The firmware's restriction of modes on battery and USB-C still
+applies.
+.TP
+.BR remember_per_source " (boolean, default true)"
+On a power source change, switch to the profile last chosen manually on that
+source. Each source only remembers profiles it lets the firmware run.
+.SH PROFILE TABLES
+One table per platform profile:
+.BR [profiles.low-power] ,
+.BR [profiles.balanced] ,
+.BR [profiles.performance] ,
+.BR [profiles.max-power] ,
+.BR [profiles.custom] .
+It gives the CPU settings applied while the firmware runs that profile. A
+missing table keeps its default. A table that is present must set all five
+keys:
+.TP
+.B governor
+.B """powersave"""
+or
+.BR """performance""" .
+.TP
+.B epp
+The energy_performance_preference:
+.BR """default""" ,
+.BR """performance""" ,
+.BR """balance_performance""" ,
+.B """balance_power"""
+or
+.BR """power""" .
+The performance governor requires
+.BR """performance""" .
+.TP
+.B boost
+.B true
+or
+.BR false .
+.TP
+.B min_freq
+.B """lowest"""
+(cpuinfo_min_freq) or
+.B """lowest_nonlinear"""
+(amd_pstate_lowest_nonlinear_freq).
+.TP
+.B max_freq
+.B """max"""
+(cpuinfo_max_freq) or a cap in kHz, such as
+.BR 4500000 .
+A cap above the hardware maximum is the maximum.
+.SH POWER SOURCE SUB-TABLES
+A sub-table named after a power source,
+.BR battery ,
+.B usb-c
+or
+.BR slim-tip ,
+overrides some of a profile's keys on that source, for example
+.BR [profiles.balanced.battery] .
+A USB-C charger the firmware refuses counts as battery. On battery and USB-C
+the firmware only runs low-power and balanced, so the other profiles can't
+have
+.B battery
+or
+.B usb-c
+sub-tables.
+.SH EXAMPLE
+The built-in default, with the CPU capped at 4.5 GHz in balanced:
+.PP
+.EX
+version = 1
+
+[profiles.balanced]
+governor = "powersave"
+epp = "balance_performance"
+boost = true
+min_freq = "lowest_nonlinear"
+max_freq = 4500000
+
+[profiles.balanced.battery]
+epp = "balance_power"
+.EE
+.PP
+The complete default, annotated, is in
+.IR /usr/share/doc/pwrd/pwrd.toml.example .
+.SH FILES
+.TP
+.I /etc/pwrd/pwrd.toml
+This file.
+.TP
+.I /var/lib/pwrd/state.toml
+What pwrd learns at runtime (the profile remembered per source). The daemon
+owns it.
+.SH SEE ALSO
+.BR pwrd (8),
+.BR pwrctl (1)
