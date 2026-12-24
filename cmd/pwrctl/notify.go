@@ -26,12 +26,11 @@ var alerts = []func(props map[string]dbus.Variant) (note, bool){
 }
 
 func chargerRefused(props map[string]dbus.Variant) (note, bool) {
-	refused, _ := props["ChargerRefused"].Value().(bool)
 	return note{
 		Summary: "Charger refused",
 		Icon:    "battery-caution",
 		Body:    "The connected USB-C charger is too weak: the laptop runs on battery.",
-	}, refused
+	}, prop[bool](props, "ChargerRefused")
 }
 
 // degradedDetection explains each fallback reason that means something is
@@ -48,10 +47,10 @@ var degradedDetection = map[string]string{
 // degraded explains why charger detection is degraded, and false if it
 // isn't.
 func degraded(props map[string]dbus.Variant) (string, bool) {
-	if detection, _ := props["PowerSourceDetection"].Value().(string); detection != "fallback" {
+	if prop[string](props, "PowerSourceDetection") != "fallback" {
 		return "", false
 	}
-	reason, _ := props["PowerSourceDetectionReason"].Value().(string)
+	reason := prop[string](props, "PowerSourceDetectionReason")
 	if reason == "dmi-mismatch" {
 		return "", false
 	}

@@ -125,7 +125,7 @@ func diagnose(f facts) []finding {
 		add(levelOK, "%s (user) is enabled and running", notifyUnit)
 	}
 
-	running, _ := f.props["Version"].Value().(string)
+	running := prop[string](f.props, "Version")
 	switch {
 	case f.props == nil:
 		add(levelSkip, "bus names, charger detection and CPU control not checked: %v", f.propsErr)
@@ -147,7 +147,7 @@ func diagnose(f facts) []finding {
 			add(levelFail, "%s is invalid: %v", f.configPath, err)
 		} else if f.props == nil {
 			add(levelOK, "%s is valid", f.configPath)
-		} else if rev, _ := f.props["ConfigRevision"].Value().(string); rev != config.Revision(f.config) {
+		} else if prop[string](f.props, "ConfigRevision") != config.Revision(f.config) {
 			add(levelWarn, "%s was edited since pwrd loaded it, so pwrd runs the old one and refuses config changes: sudo systemctl restart %s", f.configPath, pwrdUnit)
 		} else {
 			add(levelOK, "%s is valid and loaded", f.configPath)
@@ -187,7 +187,7 @@ func diagnosePwrd(f facts) []finding {
 		}
 	}
 
-	s := func(k string) string { v, _ := f.props[k].Value().(string); return v }
+	s := func(k string) string { return prop[string](f.props, k) }
 	switch why, bad := degraded(f.props); {
 	case bad:
 		add(levelFail, "charger detection is degraded: %s", why)

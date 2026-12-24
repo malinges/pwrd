@@ -68,6 +68,17 @@ func TestStatusIsSafe(t *testing.T) {
 	}
 }
 
+// An older pwrd lacks properties: status still shows the others.
+func TestStatusOfOlderPwrd(t *testing.T) {
+	var out strings.Builder
+	writeStatus(&out, map[string]dbus.Variant{
+		"PlatformProfile": dbus.MakeVariant("balanced"), "SelectedProfile": dbus.MakeVariant("custom"),
+	})
+	if want := "profile:   balanced (selected custom by an unknown cause)\n"; !strings.HasPrefix(out.String(), want) {
+		t.Errorf("status:\n%swant first %q", &out, want)
+	}
+}
+
 func run(c *client, args []string) error {
 	cmd, err := parseCommand(args)
 	if err != nil {

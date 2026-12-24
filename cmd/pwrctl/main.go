@@ -183,14 +183,21 @@ func (c client) props(ctx context.Context) (map[string]dbus.Variant, error) {
 	return props, err
 }
 
+// prop returns property k, or the zero value when pwrd doesn't have it: pwrd
+// may be an older build than pwrctl.
+func prop[T any](props map[string]dbus.Variant, k string) T {
+	v, _ := props[k].Value().(T)
+	return v
+}
+
 // overrideText describes the override, and false if there is none.
 func overrideText(props map[string]dbus.Variant) (string, bool) {
-	o := props["Override"].Value().(map[string]dbus.Variant)
+	o := prop[map[string]dbus.Variant](props, "Override")
 	if len(o) == 0 {
 		return "", false
 	}
 	state := "active"
-	if !props["OverrideActive"].Value().(bool) {
+	if !prop[bool](props, "OverrideActive") {
 		state = "suspended by a hold"
 	}
 	return fmt.Sprintf("%s (%s)", formatSettings(o), state), true
@@ -220,19 +227,19 @@ func (c client) status() error {
 
 // writeStatus renders pwrd's properties for people.
 func writeStatus(w io.Writer, props map[string]dbus.Variant) {
-	s := func(k string) any { return props[k].Value() }
+	s := func(k string) string { return prop[string](props, k) }
 	fmt.Fprintf(w, "profile:   %s (selected %s %s)\n", s("PlatformProfile"), s("SelectedProfile"),
-		causeText(s("SelectionCause").(map[string]dbus.Variant)))
-	fmt.Fprintf(w, "available: %s\n", strings.Join(s("AvailableProfiles").([]string), ", "))
+		causeText(prop[map[string]dbus.Variant](props, "SelectionCause")))
+	fmt.Fprintf(w, "available: %s\n", strings.Join(prop[[]string](props, "AvailableProfiles"), ", "))
 	fmt.Fprintf(w, "source:    %s (detected by %s)\n", sourceText(props), detectionText(props))
 	fmt.Fprintf(w, "cpu:       %s\n", cpuText(props))
 	if o, ok := overrideText(props); ok {
 		fmt.Fprintf(w, "override:  %s\n", o)
 	}
-	for _, h := range s("Holds").([]map[string]dbus.Variant) {
+	for _, h := range prop[[]map[string]dbus.Variant](props, "Holds") {
 		fmt.Fprintf(w, "hold:      %s\n", holdText(h))
 	}
-	if e := s("LastError").(string); e != "" {
+	if e := s("LastError"); e != "" {
 		fmt.Fprintf(w, "error:     %s\n", e)
 	}
 }
@@ -240,11 +247,11 @@ func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 // sourceText describes the power source, the adapter's wattage and a
 // refused charger.
 func sourceText(props map[string]dbus.Variant) string {
-	source := fmt.Sprint(props["PowerSource"].Value())
-	if watts := props["AdapterWatts"].Value().(uint32); watts > 0 {
+	source := prop[string](props, "PowerSource")
+	if watts := prop[uint32](props, "AdapterWatts"); watts > 0 {
 		source += fmt.Sprintf(", %d W", watts)
 	}
-	if props["ChargerRefused"].Value().(bool) {
+	if prop[bool](props, "ChargerRefused") {
 		source += ", charger refused as too weak"
 	}
 	return source
@@ -253,17 +260,17 @@ func sourceText(props map[string]dbus.Variant) string {
 // detectionText says how the power source is detected, and why when it
 // falls back.
 func detectionText(props map[string]dbus.Variant) string {
-	detection := fmt.Sprint(props["PowerSourceDetection"].Value())
+	detection := prop[string](props, "PowerSourceDetection")
 	if detection != "ec" {
-		detection += ": " + fmt.Sprint(props["PowerSourceDetectionReason"].Value())
+		detection += ": " + prop[string](props, "PowerSourceDetectionReason")
 	}
 	return detection
 }
 
 // cpuText describes the CPU settings, and why they aren't applied if so.
 func cpuText(props map[string]dbus.Variant) string {
-	cpu := formatSettings(props["Cpu"].Value().(map[string]dbus.Variant))
-	if why := props["CpuNotManaged"].Value().(string); why != "" {
+	cpu := formatSettings(prop[map[string]dbus.Variant](props, "Cpu"))
+	if why := prop[string](props, "CpuNotManaged"); why != "" {
 		cpu += " (not applied: " + why + ")"
 	}
 	return cpu
@@ -276,6 +283,8 @@ func holdText(h map[string]dbus.Variant) string {
 // causeText says what made the selection, from SelectionCause.
 func causeText(c map[string]dbus.Variant) string {
 	switch kind := c["Kind"].Value(); kind {
+	case nil:
+		return "by an unknown cause"
 	case "startup":
 		return "when pwrd started, as the firmware had it"
 	case "remembered":

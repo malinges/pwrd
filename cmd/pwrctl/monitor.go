@@ -26,13 +26,13 @@ type aspect struct {
 
 var aspects = []aspect{
 	{[]string{"SelectedProfile", "SelectionCause"}, func(p map[string]dbus.Variant) string {
-		return fmt.Sprintf("selected %v %s", p["SelectedProfile"].Value(), causeText(p["SelectionCause"].Value().(map[string]dbus.Variant)))
+		return fmt.Sprintf("selected %v %s", p["SelectedProfile"].Value(), causeText(prop[map[string]dbus.Variant](p, "SelectionCause")))
 	}},
 	{[]string{"PlatformProfile"}, func(p map[string]dbus.Variant) string {
 		return fmt.Sprintf("firmware runs %v", p["PlatformProfile"].Value())
 	}},
 	{[]string{"AvailableProfiles"}, func(p map[string]dbus.Variant) string {
-		return "available: " + strings.Join(p["AvailableProfiles"].Value().([]string), ", ")
+		return "available: " + strings.Join(prop[[]string](p, "AvailableProfiles"), ", ")
 	}},
 	{[]string{"PowerSource", "AdapterWatts", "ChargerRefused"}, func(p map[string]dbus.Variant) string {
 		return "power source: " + sourceText(p)
@@ -60,7 +60,7 @@ var aspects = []aspect{
 		return fmt.Sprintf("pwrd version: %v", p["Version"].Value())
 	}},
 	{[]string{"LastError"}, func(p map[string]dbus.Variant) string {
-		if e := p["LastError"].Value().(string); e != "" {
+		if e := prop[string](p, "LastError"); e != "" {
 			return "error: " + e
 		}
 		return "error: none"
@@ -112,7 +112,7 @@ func describe(before, after map[string]dbus.Variant) []string {
 }
 
 func holdTexts(props map[string]dbus.Variant) []string {
-	holds, _ := props["Holds"].Value().([]map[string]dbus.Variant)
+	holds := prop[[]map[string]dbus.Variant](props, "Holds")
 	out := make([]string, 0, len(holds))
 	for _, h := range holds {
 		out = append(out, holdText(h))
