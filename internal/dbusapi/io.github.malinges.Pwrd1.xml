@@ -20,7 +20,8 @@
   An override may carry any subset of the keys. Unknown keys are rejected.
 
   Errors:
-    io.github.malinges.Pwrd1.Error.InvalidConfig  the config text or an override does not validate
+    io.github.malinges.Pwrd1.Error.InvalidConfig  the config text does not validate, or an override is
+                                                  empty or does not fit the configured settings
     io.github.malinges.Pwrd1.Error.StaleRevision  ReplaceConfig's expected revision is not the current one,
                                                   or the file was edited by hand since pwrd loaded it
     io.github.malinges.Pwrd1.Error.NotSaved       saving the config failed; nothing changed
@@ -28,7 +29,8 @@
                                                   failed; it is retried, and LastError says why
     org.freedesktop.DBus.Error.Failed             anything else, such as no reading of the hardware yet
     org.freedesktop.DBus.Error.AccessDenied       polkit refused the caller
-    org.freedesktop.DBus.Error.InvalidArgs        an argument is malformed (unknown profile name)
+    org.freedesktop.DBus.Error.InvalidArgs        an argument is malformed: an unknown profile name, or an
+                                                  override with an unknown key or a value that doesn't parse
 -->
 <node>
   <interface name="io.github.malinges.Pwrd1">
