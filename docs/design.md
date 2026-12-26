@@ -273,7 +273,7 @@
   - The firmware's own users of these fields:
     - the ideapad `GBMD` method sets bit 15 when `ADPI`=1 and bit 16 when `ADPI`=2 (`ADPI`=2 is still unknown, maybe a weak USB-C charger);
     - Lenovo "other" WMI (`GZFD.WMAE`, feature ID `0x03030000`) returns `APTS`/`PDTT`.
-- **The firmware sets the CPU limits per mode and charger,** as measured in the SMU power table (`ryzen_smu`'s `pm_table`, version `0x540208`, readable without root). The table's layout is mapped in `docs/pm-table.md` of pwrmon, a separate investigation tool, not published yet; after a pause, its first read can return old data, so read twice.
+- **The firmware sets the CPU limits per mode and charger,** as measured in the SMU power table (`ryzen_smu`'s `pm_table`, version `0x540208`, readable without root). The table's layout is mapped in `docs/pm-table.md` of pwrmon, a separate investigation tool, not published yet; after a pause, its first read can return old data, so read twice, 20 ms apart.
 
   | Mode | Source | Fast | Slow | STAPM | Current | Tctl | dGPU limit |
   |---|---|---|---|---|---|---|---|
@@ -315,6 +315,7 @@ Ideas to discuss before any of them is implemented.
   - Write it through `ryzen_smu`'s sysfs files, as an optional adapter: without the module, or with another table version, report it as not managed, like `CpuNotManaged`. *Why not run ryzenadj:* it is a process per change with output to parse, and does far more than needed. *Why not the firmware's `cpu_temp`:* it only applies in custom mode, and starts at 85 °C.
   - Level-triggered like the rest: read the limit after a mode or source change, on resume and at the resync, and write only when it differs.
   - Only ever lower the firmware's limit, never raise it.
+  - For every check, read the table twice, 20 ms apart, and use the second read. After a write, check the limit the same way. *Why:* the first read after a pause can be old. The SMU can also refuse a request that comes less than about 0.7 ms after another, and the module reports that as a success, for reads and writes alike (fix proposed upstream: [ryzen_smu #68](https://github.com/amkillam/ryzen_smu/pull/68)).
   - Open: writing those files allows any SMU command, and systemd can only grant the whole file, so pwrd would lose part of its sandbox. Accept that, or put the write in a separate small service.
   - Open: the module takes the argument and the command as two writes to shared state, so another program such as ryzenadj can interleave.
   - Not tested: setting Tctl through the module's files.
