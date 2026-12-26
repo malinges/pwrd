@@ -24,7 +24,7 @@ func TestMaxTempText(t *testing.T) {
 			t.Errorf("ParseMaxTemp(%q) = %v, %v", s, m, err)
 		}
 	}
-	for _, s := range []string{"0", "6", "49", "-65", "65.5", "65C", "", "firmware", "99999999999"} {
+	for _, s := range []string{"0", "6", "49", "-65", "65.5", "65C", "", "99999999999"} {
 		if _, err := ParseMaxTemp(s); err == nil {
 			t.Errorf("ParseMaxTemp(%q) succeeded", s)
 		}
@@ -42,11 +42,11 @@ func TestTempLimit(t *testing.T) {
 	cap65, cap70, cap90 := celsius(t, 65), celsius(t, 70), celsius(t, 90)
 	for name, steps := range map[string][]step{
 		"cap, then restore": {
-			{"firmware's", 100, MaxFirmware, 100},
+			{"firmware's", 100, NoTempCap, 100},
 			{"cap", 0, cap65, 65},
 			{"still capped", 0, cap65, 65},
 			{"higher cap", 0, cap70, 70},
-			{"no cap", 0, MaxFirmware, 100},
+			{"no cap", 0, NoTempCap, 100},
 		},
 		"the firmware resets the limit": {
 			{"cap", 100, cap65, 65},
@@ -55,7 +55,7 @@ func TestTempLimit(t *testing.T) {
 		"a firmware limit below the cap stays": {
 			{"cap", 100, cap90, 90},
 			{"custom mode", 85, cap90, 85},
-			{"no cap", 0, MaxFirmware, 85},
+			{"no cap", 0, NoTempCap, 85},
 			{"another mode", 100, cap90, 90},
 		},
 		"another program": {
@@ -107,7 +107,7 @@ func (m *tempMachine) Firmware(t *rapid.T) {
 }
 
 func (m *tempMachine) Apply(t *rapid.T) {
-	limit := MaxFirmware
+	limit := NoTempCap
 	if rapid.Bool().Draw(t, "capped") {
 		limit = MaxTemp{rapid.Uint32Range(minMaxTemp, 110).Draw(t, "cap")}
 	}

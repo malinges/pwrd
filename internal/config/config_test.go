@@ -244,7 +244,7 @@ var (
 		return core.MaxHardware
 	})
 	genMaxTemp = rapid.Custom(func(t *rapid.T) core.MaxTemp {
-		m, _ := core.MaxCelsius(rapid.Uint32().Draw(t, "celsius")) // too low: the firmware's
+		m, _ := core.MaxCelsius(rapid.Uint32().Draw(t, "celsius")) // too low: no cap
 		return m
 	})
 )

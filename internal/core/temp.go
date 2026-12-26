@@ -7,12 +7,11 @@ import (
 	"strconv"
 )
 
-// MaxTemp is a maximum CPU temperature: the firmware's own limit, or a cap in
-// °C. The zero value is the firmware's limit.
+// MaxTemp is a CPU temperature cap in °C, or no cap, which is the zero value.
 type MaxTemp struct{ celsius uint32 }
 
-// MaxFirmware is the firmware's limit, whatever it is.
-var MaxFirmware = MaxTemp{}
+// NoTempCap leaves the firmware's limit in place.
+var NoTempCap = MaxTemp{}
 
 // minMaxTemp catches typos such as 6 for 60. The hardware accepts less, but
 // that is around the idle temperature, where it only slows the CPU.
@@ -26,7 +25,7 @@ func MaxCelsius(celsius uint32) (MaxTemp, error) {
 	return MaxTemp{celsius: celsius}, nil
 }
 
-// Celsius returns the cap, and false for the firmware's limit.
+// Celsius returns the cap, and false for no cap.
 func (m MaxTemp) Celsius() (uint32, bool) { return m.celsius, m.celsius != 0 }
 
 func (m MaxTemp) String() string {
@@ -39,7 +38,7 @@ func (m MaxTemp) String() string {
 // ParseMaxTemp parses "max" or a decimal °C value.
 func ParseMaxTemp(s string) (MaxTemp, error) {
 	if s == "max" {
-		return MaxFirmware, nil
+		return NoTempCap, nil
 	}
 	n, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
