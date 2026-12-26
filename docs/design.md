@@ -300,9 +300,16 @@
 - The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
 
 ## Open questions
-- None at the moment.
+To discuss: nothing here is decided, so none of it is to be implemented yet.
+- **Setting the reported profile through ppd's API (C23).** Setting the profile that already runs does nothing, so choosing `balanced` on battery while `performance` is selected isn't remembered, and `performance` comes back on the slim tip. Keep it, as ppd 0.30 does, or make it the selection? ppd's development version makes it the selection, so its next release may force the choice.
+- **A cap on holds.** Nothing limits how many holds a client can take. Is that worth guarding against, given that only the active local session may take one, and what should happen at the cap?
+- **An override that no longer fits its mapping.** `core.Desired` panics, since validation should make it impossible. Should a daemon rather fall back to the configured settings and report an error? The panic exposes a broken invariant at once; the fallback keeps the CPU managed.
 
 ## Deferred
+Ideas to discuss before any of them is implemented.
+- **Frequency holds:** a program, such as a game, raises the frequency cap while it runs. First compare frame times with `pwrctl override max_freq=...`: without a clear gain, drop the idea. Rules proposed so far, all open:
+  - the highest hold wins; a hold only raises the cap, never lowers it; low-power ignores holds; they survive Fn+Q;
+  - `pwrctl run max_freq=4800000 -- <game>` takes the hold, never keeps the game from starting, and takes it again if pwrd restarts.
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
 - **A maximum CPU temperature (Tctl) per mode and power source.** *Why:* capping balanced at 65 °C on the slim tip keeps the fans low under all-core load (at most 2400 of 5100 rpm after five minutes) while short bursts keep the full clock. *Why Tctl rather than a power limit:* nothing rewrites it between mode and charger changes. Direction, to settle once pwrmon has a few days of data:
   - Write it through `ryzen_smu`'s sysfs files, as an optional adapter: without the module, or with another table version, report it as not managed, like `CpuNotManaged`. *Why not run ryzenadj:* it is a process per change with output to parse, and does far more than needed. *Why not the firmware's `cpu_temp`:* it only applies in custom mode, and starts at 85 °C.
@@ -311,5 +318,6 @@
   - Open: writing those files allows any SMU command, and systemd can only grant the whole file, so pwrd would lose part of its sandbox. Accept that, or put the write in a separate small service.
   - Open: the module takes the argument and the command as two writes to shared state, so another program such as ryzenadj can interleave.
   - Not tested: setting Tctl through the module's files.
+  - The same adapter could lower the power limits, if an experiment shows that they last (see pwrmon's README). The same conditions apply: check the table version, only lower, and keep the frequency cap as a safety net.
 - Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every mode and charger change (see the firmware model).
 - USB-C wattage tiers in the policy, CPU presets, granular pwrctl commands.
