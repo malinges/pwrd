@@ -7,11 +7,11 @@ import (
 	"strconv"
 )
 
-// MaxTemp is a CPU temperature cap in °C, or no cap, which is the zero value.
+// MaxTemp is a CPU temperature cap in °C, or MaxTempDefault, the zero value.
 type MaxTemp struct{ celsius uint32 }
 
-// NoTempCap leaves the firmware's limit in place.
-var NoTempCap = MaxTemp{}
+// MaxTempDefault is no cap: the limit stays what the firmware sets.
+var MaxTempDefault = MaxTemp{}
 
 // minMaxTemp catches typos such as 6 for 60. The hardware accepts less, but
 // that is around the idle temperature, where it only slows the CPU.
@@ -30,26 +30,28 @@ func (m MaxTemp) Celsius() (uint32, bool) { return m.celsius, m.celsius != 0 }
 
 func (m MaxTemp) String() string {
 	if m.celsius == 0 {
-		return "max"
+		return "default"
 	}
 	return strconv.FormatUint(uint64(m.celsius), 10)
 }
 
-// ParseMaxTemp parses "max" or a decimal °C value.
+// ParseMaxTemp parses "default" or a decimal °C value.
 func ParseMaxTemp(s string) (MaxTemp, error) {
-	if s == "max" {
-		return NoTempCap, nil
+	if s == "default" {
+		return MaxTempDefault, nil
 	}
 	n, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
-		return MaxTemp{}, fmt.Errorf("max_temp %q: want \"max\" or a temperature in °C", s)
+		return MaxTemp{}, fmt.Errorf("max_temp %q: want \"default\" or a temperature in °C", s)
 	}
 	return MaxCelsius(uint32(n))
 }
 
 // TempLimit tells the firmware's CPU temperature limit from the cap pwrd
 // writes over it, since the hardware holds only one value. It is a value,
-// like State. The zero value knows neither.
+// like State. The zero value knows neither: start from it again whenever the
+// firmware has rewritten the limit, since that may be to the very value pwrd
+// wrote.
 type TempLimit struct {
 	// firmware is the limit to stay under, and to restore without a cap.
 	firmware uint32
@@ -57,8 +59,8 @@ type TempLimit struct {
 	written uint32
 }
 
-// Observe folds in the limit as read. Any value but pwrd's last write was set
-// by the firmware (or by another program: they look the same).
+// Observe folds in the limit as read. Any value but pwrd's last write is
+// taken for the firmware's, even if another program wrote it.
 func (l TempLimit) Observe(celsius uint32) TempLimit {
 	if celsius == l.written {
 		return l

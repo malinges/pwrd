@@ -276,6 +276,8 @@ func (e *Engine) apply() error {
 		} else {
 			e.log.Info("platform profile written", "profile", d.Profile, "from", e.s.Written())
 			e.s = e.s.ProfileWritten(d.Profile)
+			// The firmware has just rewritten its limits.
+			e.temp = core.TempLimit{}
 			d = e.s.Desired()
 		}
 	}
@@ -315,9 +317,10 @@ func (e *Engine) apply() error {
 // when there is neither a cap nor a limit to restore.
 func (e *Engine) applyTemp(maxTemp core.MaxTemp) error {
 	if !e.s.FirmwareSettled() {
+		e.temp = core.TempLimit{}
 		return nil
 	}
-	if maxTemp == core.NoTempCap && !e.temp.Lowered() {
+	if maxTemp == core.MaxTempDefault && !e.temp.Lowered() {
 		e.tempUnmanaged = nil
 		return nil
 	}

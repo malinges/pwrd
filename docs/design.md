@@ -17,7 +17,7 @@
 
 ## Architecture: functional core, imperative shell
 - **core** is pure.
-  - `State` is an immutable value built by `Start(config, memory, observation)`. `Observe(observation, now)` and the commands (`SetProfile`, `AddHold`, `ReleaseHold`, `ReleaseOwner`, `SetOverride`, `ReplaceConfig`, ...) each return a new `State` plus `Effects` (released holds to signal, memory to save, a wake-up time for the debounce). `Desired()` gives the profile to write and the CPU settings to apply.
+  - `State` is an immutable value built by `Start(config, memory, observation)`. `Observe(observation, now)` and the commands (`SetProfile`, `AddHold`, `ReleaseHold`, `ReleaseOwner`, `SetOverride`, `ReplaceConfig`, ...) each return a new `State` plus `Effects` (released holds to signal, memory to save, the next time to observe again). `Desired()` gives the profile to write and the CPU settings to apply.
   - `NewConfig` validates the config; `internal/config` and `internal/statefile` parse the TOML text into core values.
   - Values in, values out, no I/O. *Why:* every rule can be tested exhaustively in milliseconds.
   - pwrd knows the file's value (`written`): last observed, or last written successfully, which the shell reports with `ProfileWritten`. Any other value observed is a manual change. A failed write leaves `written` alone, so the next reading isn't mistaken for a manual change.
@@ -39,7 +39,7 @@
   - `Notify` lets anything else ask for a reconcile; the logind watch uses it on resume. *Why a separate way in:* it has no value to read, unlike a `Sensor`.
   - Changes the CPU adapter makes while pwrd's desired settings are unchanged are logged as drift (someone else wrote sysfs).
 - **adapters**:
-  - `sysfs` (the profile sensor via inotify, the CPU writer, the profile writer; the root path is configurable),
+  - `sysfs` (the profile sensor via inotify, the CPU writer, the profile writer, the CPU temperature limit; the root path is configurable),
   - `uevent` (netlink),
   - `logind` (the resume signal),
   - `store` (the TOML config and state files, with durable writes),
@@ -70,7 +70,7 @@
     - the SHA-256 of `/sys/firmware/acpi/tables/DSDT` matches the decoded table, so a BIOS update can't silently move the offsets.
     - The result is cached once both files were read, since neither changes while the system runs. An unreadable DSDT isn't cached and is retried.
   - pwrd opens the EC file `O_RDONLY`. *Why:* reads don't depend on `ec_sys`'s `write_support` setting, so it isn't a guard.
-  - **Loading `ec_sys`:** `pwrd.service` has `Wants=` and `After=modprobe@ec_sys.service`. pwrd never loads modules itself (`ProtectKernelModules=yes`).
+  - **Loading the modules:** `pwrd.service` has `Wants=` and `After=modprobe@ec_sys.service`, and the same for the optional `ryzen_smu`, whose files must exist before pwrd starts for the sandbox to open them. pwrd never loads modules itself (`ProtectKernelModules=yes`).
     - *Why:* the dependency belongs to the unit, not the system. The module is loaded only when pwrd runs, and `modprobe@` exists for exactly this case (an API in debugfs that plain access can't autoload).
     - No `modules-load.d` entry.
   - **Availability is re-checked on every resync,** level-triggered. If `ec_sys` is unloaded at runtime, the next read fails, pwrd switches to fallback and logs it. If it comes back, pwrd returns to the EC on the next resync.
@@ -105,16 +105,17 @@
   - **`pwrctl config resolve`** prints every cell the firmware runs and the table each setting comes from, each block named after the cell's most specific table, the one to edit to change that cell alone. It parses the config with the daemon's own package, so no D-Bus method is needed. *Why:* key-level merging across two axes is otherwise hard to trace.
 - **pwrd has no built-in config: the package installs `/etc/pwrd/pwrd.toml`** (`dist/pwrd.toml`, in `backup=`), and pwrd refuses to start without it. *Why:* everything that applies is in one file the user can read, with one precedence rule; an upgrade never changes behaviour silently, since pacman keeps an edited file and leaves the new one as `.pacnew`.
 - **The installed config matches ppd's amd_pstate mapping, with no cap.** *Why:* pwrd works out of the box like the stock system it replaces. Personal tuning, such as performance governor and EPP in balanced, belongs in the user's edits only.
-  - `default`: performance governor, EPP performance, boost on, min freq lowest nonlinear, max freq `max`, max temp `max`. *Why in default:* performance, custom and max-power share them, and so would any profile without its own table.
+  - `default`: performance governor, EPP performance, boost on, min freq lowest nonlinear, max freq `max`, max temp `default`. *Why in default:* performance, custom and max-power share them, and so would any profile without its own table.
   - `low-power`: powersave governor, EPP power, boost off, min freq lowest.
   - `balanced`: powersave governor, EPP balance_performance; `balanced.battery`: EPP balance_power. USB-C counts as AC because ppd keys this on UPower's `OnBattery`, which is false while any charger is supplying power.
 - **Frequencies are symbolic in config:** min is `lowest` or `lowest_nonlinear`, max is `max` or a kHz value. They're resolved against sysfs at apply time, *after* boost is written, because `cpuinfo_max_freq` drops to nominal when boost is off. *Why:* writing a max that was read while boost was off would keep the cap at the nominal clock once boost comes back on.
-- **`max_temp`** is `max`, which leaves the firmware's limit (Tctl) alone, or a cap in whole °C. *Why `max`:* the same word as in `max_freq`, for the same thing: no cap from pwrd. *Why:* capping balanced at 65 °C on the slim tip keeps the fans low under all-core load (at most 2400 of 5100 rpm after five minutes) while short bursts keep the full clock. *Why Tctl rather than a power limit:* nothing rewrites it between mode and charger changes.
+- **`max_temp`** is `default`, which leaves the limit (Tctl) as the firmware sets it, or a cap in whole °C. *Why not `max`, as in `max_freq`:* it isn't always the maximum: custom mode has its own limit, 85 °C here where 100 is allowed. *Why a cap:* capping balanced at 65 °C on the slim tip keeps the fans low under all-core load (at most 2400 of 5100 rpm after five minutes) while short bursts keep the full clock. *Why Tctl rather than a power limit:* nothing rewrites it between mode and charger changes.
   - A cap only ever lowers the firmware's limit; one above it has no effect, as with `max_freq`. So there is no maximum to check.
   - The minimum is 50. *Why:* it catches typos such as `6`. It isn't the hardware's: the SMU took every value down to 40 (tested 2026-12-26), but the CPU idles at 52 to 59 °C, so a lower cap only slows it.
   - **The hardware holds one value, which the firmware and pwrd both write,** so the pure `core.TempLimit` remembers the firmware's limit and pwrd's last write. A reading other than that write is a new limit from the firmware, or from another program: they look the same. The target is the lower of that limit and the cap. *Why:* that one rule never raises the limit above the firmware's, respects custom mode's own setting, and restores the limit when the cap goes.
-    - Accepted: if pwrd starts while its cap is still in place, it takes the cap for the firmware's limit, so a higher cap or `max` counts only from the next mode or charger change.
-  - **pwrd leaves the limit alone until the firmware is done rewriting it:** for 1 s after a profile change pwrd didn't make, and during the power source debounce. *Why wait:* pwrd hears of an Fn+Q press about 30 ms before the firmware writes the limit (traced 2026-12-26). Reading at once would find the cap still there and miss the reset until the resync, and writing could collide with the firmware's own SMU commands. After pwrd's own profile write there is no wait: the firmware's writes run inside pwrd's own write call, so they are done when it returns (traced 2026-12-26 for every mode).
+    - Accepted: if pwrd starts while its cap is still in place, it takes the cap for the firmware's limit, so a higher cap or `default` counts only from the next mode or charger change.
+    - After a profile or charger change, the firmware has rewritten the limit, so pwrd forgets both values and takes what it reads for the firmware's. *Why:* custom mode's limit can equal the last cap, which a comparison would take for pwrd's own write.
+  - **pwrd leaves the limit alone until the firmware is done rewriting it:** for 1 s after a profile change pwrd didn't make, and 3 s after a charger change, whose last rewrite comes about 2.5 s after a slim-tip plug-in (measured 2026-12-26). *Why wait:* pwrd hears of an Fn+Q press about 30 ms before the firmware writes the limit (traced 2026-12-26). Reading at once would find the cap still there and miss the reset until the resync, and writing could collide with the firmware's own SMU commands. After pwrd's own profile write there is no wait: the firmware's writes run inside pwrd's own write call, so they are done when it returns (traced 2026-12-26 for every mode).
   - **Written through the `ryzen_smu` module's `smu_args` and `mp1_smu_cmd`,** command `0x3f`. *Why not `ryzenadj`:* it is a process per change with output to parse, and does far more than needed. *Why not the module's `smn` file, which ryzenadj uses:* pwrd would hardcode register addresses and run the SMU exchange itself, outside the driver's lock. *Why not the firmware's `cpu_temp`:* it only applies in custom mode, and starts at 85 °C.
     - The table is read twice, 20 ms apart, and every write is read back. *Why:* the first read after a pause can be old. The SMU can also refuse a request that comes less than about 0.7 ms after another, and the module reports that as a success, for reads and writes alike (fix proposed upstream: [ryzen_smu #68](https://github.com/amkillam/ryzen_smu/pull/68)).
     - Only power table version `0x540208` is known. With another one, or without the module, `MaxTempNotManaged` says why and the other settings still apply, as with `CpuNotManaged`. Without a cap, pwrd never touches the module.
@@ -190,7 +191,7 @@
 - **Config:** `/etc/pwrd/pwrd.toml` holds the user's intent: mappings and rules.
   - **TOML**, decoded strictly with `github.com/pelletier/go-toml/v2` (`DisallowUnknownFields`), then parsed into typed values through `core.NewConfig`.
   - **Format** (`dist/pwrd.toml` is the annotated installed file): `version`, `battery_aware` and `remember_profile`, all required, then the tables of the CPU mapping (see Policy). The canonical form lists the tables in a fixed order: `default` first, then the profiles in firmware order, each followed by its source tables; a table with no settings is dropped, since it has no effect. *Why:* the common case stays short, and a setting that could never take effect is caught at validation instead of silently ignored.
-  - **Format version 1 is kept**, although files from before inheritance need a complete `[profiles.default]`. *Why:* no installed base needs a migration; the error says exactly what to add.
+  - **Format version 1 is kept**, although a new setting must be added to `[profiles.default]` before pwrd starts again. *Why:* no installed base needs a migration; the error says exactly what to add.
   - *Why TOML:* it's a human-facing config with an INI-like feel familiar from systemd, and it has comments and clear types. JSON has no comments and is noisy to hand-edit. YAML has implicit typing pitfalls.
   - `pwrctl config edit` submits TOML text. pwrd validates it and saves it **verbatim**, so comments survive that path. Granular API setters rewrite the file in canonical form, and comments are lost there, which the file header states.
   - The daemon rewrites the file only on API changes, using `ConfigurationDirectory=` plus `ReadWritePaths=` under `ProtectSystem=strict`.
@@ -310,7 +311,7 @@
   - **In balanced and performance, the EC rewrites slow and STAPM about every 11 s** (query `_QA0`), the first time 1 to 8 s after the mode change. In balanced it raises the DSDT's 85/70 W to 95/80 W, and at times goes back to 85/70 W; what decides isn't known.
   - **On battery, nvidia-powerd rewrites STAPM** every 1 to 5 s (45 W each time seen).
   - Between mode and charger changes, nothing was seen rewriting Tctl, fast or the current limit.
-  - Queries `_Q30` and `_Q31` switch between two sets of limits with different STAPM values. Their trigger isn't known.
+  - Queries `_Q30` and `_Q31` switch between two sets of limits with different STAPM values. One `_Q31` follows a slim-tip plug-in by 2.3 to 2.5 s and rewrites every limit; other times they rewrote nothing (2026-12-26). What else triggers them isn't known.
 - **ryzenadj can set STAPM, fast, slow and Tctl on this chip.** In max-power all three power limits held for the minute watched. In balanced, slow and STAPM last until the next `_QA0`; a Tctl of 65 °C held for over an hour, through some 400 of them.
 - The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
 
@@ -327,5 +328,5 @@ Ideas to discuss before any of them is implemented.
   - `pwrctl run max_freq=4800000 -- <game>` takes the hold, never keeps the game from starting, and takes it again if pwrd restarts.
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
 - **Lowering the power limits** through the same SMU adapter as `max_temp`, if an experiment shows that they last (see pwrmon's README). The same conditions apply: check the table version, only lower, and keep the frequency cap as a safety net.
-- Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every mode and charger change (see the firmware model).
+- Bind each (source, profile) pair to custom CPU and GPU power caps, and GPU temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every mode and charger change (see the firmware model).
 - USB-C wattage tiers in the policy, CPU presets, granular pwrctl commands.

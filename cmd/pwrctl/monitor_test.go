@@ -50,7 +50,7 @@ func TestDescribe(t *testing.T) {
 		"power source: slim-tip",
 		"detected by ec",
 		"dGPU power level: 0",
-		"cpu: governor=powersave epp=balance_performance boost=true min_freq=lowest_nonlinear max_freq=max max_temp=max",
+		"cpu: governor=powersave epp=balance_performance boost=true min_freq=lowest_nonlinear max_freq=max max_temp=default",
 		"override: none",
 		"config revision: " + start["ConfigRevision"].Value().(string),
 		"pwrd version: " + api.Version,

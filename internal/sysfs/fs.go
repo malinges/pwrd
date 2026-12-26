@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package sysfs implements the platform profile sensor and writer, the CPU
-// adapter and the CPU temperature limit on top of sysfs. Every path is relative to a root, "/" in
-// production and a temporary directory in tests.
+// adapter and the CPU temperature limit on top of sysfs. Every path is relative
+// to a root, "/" in production and a temporary directory in tests.
 package sysfs
 
 import (

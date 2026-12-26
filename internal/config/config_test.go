@@ -46,7 +46,7 @@ epp = "balance_performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
-max_temp = "max"
+max_temp = "default"
 `
 
 // The shipped file matches ppd's amd_pstate mapping. The golden file was
@@ -80,7 +80,7 @@ max_freq = "max"
 boost = false
 [profiles.balanced.charger]
 boost = false
-max_temp = "max"
+max_temp = "default"
 [profiles.default.charger]
 min_freq = "lowest"
 [profiles.balanced]
@@ -116,7 +116,7 @@ max_freq = 4500000
 
 [profiles.balanced.charger]
 boost = false
-max_temp = "max"
+max_temp = "default"
 
 [profiles.balanced.charger.usb-c]
 epp = "balance_power"
@@ -174,7 +174,7 @@ func TestParseErrors(t *testing.T) {
 		"bad max":                   {head + "[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
 		"negative max":              {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
 		"float max":                 {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
-		"bad temp":                  {head + "[profiles.low-power]\nmax_temp = \"65C\"\n", `max_temp "65C": want "max" or an integer in °C`},
+		"bad temp":                  {head + "[profiles.low-power]\nmax_temp = \"65C\"\n", `max_temp "65C": want "default" or an integer in °C`},
 		"temp typo":                 {head + "[profiles.low-power]\nmax_temp = 6\n", "at least 50"},
 		"negative temp":             {head + "[profiles.low-power]\nmax_temp = -65\n", "out of range"},
 		"float temp":                {head + "[profiles.low-power]\nmax_temp = 65.5\n", "integer"},

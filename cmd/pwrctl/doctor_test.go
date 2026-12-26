@@ -122,7 +122,7 @@ func TestDiagnose(t *testing.T) {
 		{"amd-pstate passive", func(f *facts) { f.props["CpuNotManaged"] = dbus.MakeVariant(`amd-pstate status is "passive"`) },
 			[]string{`FAIL: CPU settings aren't applied: amd-pstate status is "passive"; pwrd needs amd-pstate in active mode`}},
 		{"max_temp without ryzen_smu", func(f *facts) { f.props["MaxTempNotManaged"] = dbus.MakeVariant("ryzen_smu isn't loaded") },
-			[]string{"FAIL: max_temp isn't applied: ryzen_smu isn't loaded"}},
+			[]string{"FAIL: max_temp isn't applied: ryzen_smu isn't loaded; pwrd needs the ryzen_smu module"}},
 		{"pwrd not restarted after an upgrade", func(f *facts) { f.version = "v0.0.0-20261225000000-123456abcdef" },
 			[]string{"warn: pwrd runs v0.0.0-20261224000000-abcdef123456 and pwrctl is v0.0.0-20261225000000-123456abcdef",
 				"skip: bus names, charger detection and CPU control not checked until"}},

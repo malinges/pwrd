@@ -30,7 +30,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
-max_temp = "max"
+max_temp = "default"
 
 [profiles.low-power]
 governor = "powersave"
@@ -183,7 +183,7 @@ func (c *CPU) SetErr(err error) {
 	c.mu.Unlock()
 }
 
-// FirmwareTemp is the temperature limit the firmware sets.
+// FirmwareTemp is the temperature limit the firmware sets by default.
 const FirmwareTemp = 100
 
 // Temp is a fake engine.TempLimiter.
@@ -247,13 +247,15 @@ type Writer struct {
 	mu     sync.Mutex
 	target *Sensor[core.Profile]
 	temp   *Temp
-	err    error
-	writes int
+	// firmwareTemp is what the firmware sets temp to on a write.
+	firmwareTemp uint32
+	err          error
+	writes       int
 }
 
 func (w *Writer) Write(p core.Profile) error {
 	w.mu.Lock()
-	err := w.err
+	err, limit := w.err, w.firmwareTemp
 	if err == nil {
 		w.writes++
 	}
@@ -261,7 +263,7 @@ func (w *Writer) Write(p core.Profile) error {
 	if err != nil {
 		return err
 	}
-	w.temp.Set(FirmwareTemp)
+	w.temp.Set(limit)
 	w.target.Set(p)
 	return nil
 }
@@ -270,6 +272,13 @@ func (w *Writer) Write(p core.Profile) error {
 func (w *Writer) SetErr(err error) {
 	w.mu.Lock()
 	w.err = err
+	w.mu.Unlock()
+}
+
+// SetFirmwareTemp sets the temperature limit of the profiles written next.
+func (w *Writer) SetFirmwareTemp(celsius uint32) {
+	w.mu.Lock()
+	w.firmwareTemp = celsius
 	w.mu.Unlock()
 }
 
@@ -395,7 +404,7 @@ func New(t testing.TB, p core.Profile, src core.Source, mem core.Memory) *Rig {
 	r := &Rig{T: t, Events: ev, CPU: &CPU{}, Temp: &Temp{limit: FirmwareTemp}, Store: &Store{file: []byte(ConfigText)}, Log: &Log{}}
 	r.Profile = &Sensor[core.Profile]{v: p, events: ev, name: "profile"}
 	r.Power = &Sensor[engine.PowerReading]{v: EC(src), events: ev, name: "power"}
-	r.Writer = &Writer{target: r.Profile, temp: r.Temp}
+	r.Writer = &Writer{target: r.Profile, temp: r.Temp, firmwareTemp: FirmwareTemp}
 	e, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Temp: r.Temp, Writer: r.Writer, Store: r.Store,
 		ConfigText: []byte(ConfigText), Memory: mem, Logger: slog.New(slog.NewTextHandler(r.Log, nil))})
 	if err != nil {

@@ -18,7 +18,7 @@ func celsius(t testing.TB, c uint32) MaxTemp {
 }
 
 func TestMaxTempText(t *testing.T) {
-	for _, s := range []string{"max", "50", "65", "100"} {
+	for _, s := range []string{"default", "50", "65", "100"} {
 		m, err := ParseMaxTemp(s)
 		if err != nil || m.String() != s {
 			t.Errorf("ParseMaxTemp(%q) = %v, %v", s, m, err)
@@ -32,49 +32,53 @@ func TestMaxTempText(t *testing.T) {
 }
 
 func TestTempLimit(t *testing.T) {
-	// Each step reads the limit in place, then writes the target if it differs.
+	// Each step has someone write the limit, or not, then applies the cap.
 	type step struct {
-		name string
-		read uint32 // 0: what the last step left
-		cap  MaxTemp
-		want uint32
+		name     string
+		firmware uint32 // rewritten by the firmware; 0: not
+		other    uint32 // written by another program; 0: not
+		cap      MaxTemp
+		want     uint32
 	}
-	cap65, cap70, cap90 := celsius(t, 65), celsius(t, 70), celsius(t, 90)
+	cap65, cap70, cap85, cap90 := celsius(t, 65), celsius(t, 70), celsius(t, 85), celsius(t, 90)
 	for name, steps := range map[string][]step{
 		"cap, then restore": {
-			{"firmware's", 100, NoTempCap, 100},
-			{"cap", 0, cap65, 65},
-			{"still capped", 0, cap65, 65},
-			{"higher cap", 0, cap70, 70},
-			{"no cap", 0, NoTempCap, 100},
-		},
-		"the firmware resets the limit": {
-			{"cap", 100, cap65, 65},
-			{"mode change", 100, cap65, 65},
+			{"no cap", 100, 0, MaxTempDefault, 100},
+			{"cap", 0, 0, cap65, 65},
+			{"still capped", 0, 0, cap65, 65},
+			{"higher cap", 0, 0, cap70, 70},
+			{"cap removed", 0, 0, MaxTempDefault, 100},
 		},
 		"a firmware limit below the cap stays": {
-			{"cap", 100, cap90, 90},
-			{"custom mode", 85, cap90, 85},
-			{"no cap", 0, NoTempCap, 85},
-			{"another mode", 100, cap90, 90},
+			{"cap", 100, 0, cap90, 90},
+			{"custom mode", 85, 0, cap90, 85},
+			{"no cap", 0, 0, MaxTempDefault, 85},
+			{"another mode", 100, 0, cap90, 90},
+		},
+		"a firmware limit equal to the last cap stays": {
+			{"cap", 100, 0, cap85, 85},
+			{"custom mode", 85, 0, MaxTempDefault, 85},
 		},
 		"another program": {
-			{"cap", 100, cap65, 65},
-			{"raises it", 80, cap65, 65},
-			{"lowers it", 60, cap65, 60},
+			{"cap", 100, 0, cap65, 65},
+			{"raises it", 0, 80, cap65, 65},
+			{"lowers it", 0, 60, cap65, 60},
 		},
 		"started over a cap": {
 			// The firmware's limit is unknown until it writes it again.
-			{"higher cap", 65, cap70, 65},
-			{"mode change", 100, cap70, 70},
+			{"higher cap", 0, 65, cap70, 65},
+			{"mode change", 100, 0, cap70, 70},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var l TempLimit
 			var limit uint32
 			for _, s := range steps {
-				if s.read != 0 {
-					limit = s.read
+				if s.firmware != 0 {
+					limit, l = s.firmware, TempLimit{}
+				}
+				if s.other != 0 {
+					limit = s.other
 				}
 				l = l.Observe(limit)
 				if target := l.Target(s.cap); target != limit {
@@ -99,15 +103,15 @@ type tempMachine struct {
 
 func (m *tempMachine) Check(*rapid.T) {}
 
-// Firmware sets the limit, as on a mode change. A value equal to pwrd's
-// write can't be told from it, so it isn't drawn.
+// Firmware rewrites the limit, as on a mode change, maybe to the very value
+// pwrd wrote; the shell then starts over.
 func (m *tempMachine) Firmware(t *rapid.T) {
-	c := rapid.Uint32Range(80, 105).Filter(func(c uint32) bool { return c != m.l.written }).Draw(t, "limit")
-	m.limit, m.firmware = c, c
+	c := rapid.Uint32Range(minMaxTemp, 105).Draw(t, "limit")
+	m.limit, m.firmware, m.l = c, c, TempLimit{}
 }
 
 func (m *tempMachine) Apply(t *rapid.T) {
-	limit := NoTempCap
+	limit := MaxTempDefault
 	if rapid.Bool().Draw(t, "capped") {
 		limit = MaxTemp{rapid.Uint32Range(minMaxTemp, 110).Draw(t, "cap")}
 	}

@@ -15,10 +15,13 @@ import (
 // bring both signals up.
 const SourceDebounce = 2 * time.Second
 
-// FirmwareReset is how long the firmware gets to rewrite its limits after a
-// profile change pwrd didn't make. pwrd hears of an Fn+Q press about 30 ms
-// before that rewrite, which takes about 40 ms.
-const FirmwareReset = time.Second
+// How long the firmware gets to rewrite its limits after a change pwrd didn't
+// make. pwrd hears of an Fn+Q press about 30 ms before the rewrite, which takes
+// about 40 ms. After a slim-tip plug-in the last one comes about 2.5 s later.
+const (
+	ProfileReset = time.Second
+	ChargerReset = 3 * time.Second
+)
 
 // Observation is one reading of the inputs.
 type Observation struct {
@@ -102,7 +105,7 @@ type State struct {
 	refused bool
 	pending *pending
 	// resetEnd is when the firmware is done rewriting its limits after a
-	// profile change pwrd didn't make; zero when it is.
+	// profile or charger change pwrd didn't make; zero when it is.
 	resetEnd time.Time
 
 	holds      map[Cookie]Hold
@@ -137,15 +140,21 @@ func Start(cfg Config, mem Memory, obs Observation) State {
 // A profile file value other than the one pwrd knows is a manual change (the
 // firmware never writes the file): it becomes the selection, releases every
 // hold and clears the override. It is folded in after the power reading,
-// which says what source the choice was made on. The firmware then rewrites
-// its limits, so Observe must run again FirmwareReset later.
+// which says what source the choice was made on.
+//
+// After either change the firmware rewrites its limits, so Observe asks to run
+// again once it is done.
 func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	var wakeAt time.Time
 	switch reading := obs.power(); {
 	case reading == (power{s.source, s.refused}):
-		s.pending = nil
+		if s.pending != nil {
+			s.pending = nil
+			s = s.resetUntil(now.Add(ChargerReset))
+		}
 	case s.pending == nil || s.pending.power != reading:
 		s.pending = &pending{power: reading, since: now, chosen: s.pending != nil && s.pending.chosen}
+		s = s.resetUntil(now.Add(ChargerReset))
 		wakeAt = now.Add(SourceDebounce)
 	case now.Sub(s.pending.since) >= SourceDebounce:
 		chosen := s.pending.chosen
@@ -166,7 +175,7 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	if obs.Profile != s.written {
 		s.written = obs.Profile
 		s, eff = s.manual(obs.Profile, Cause{Kind: CauseExternal})
-		s.resetEnd = now.Add(FirmwareReset)
+		s = s.resetUntil(now.Add(ProfileReset))
 	}
 	if !now.Before(s.resetEnd) {
 		s.resetEnd = time.Time{}
@@ -175,6 +184,14 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	}
 	eff.WakeAt = wakeAt
 	return s, eff
+}
+
+// resetUntil extends the wait for the firmware to t.
+func (s State) resetUntil(t time.Time) State {
+	if t.After(s.resetEnd) {
+		s.resetEnd = t
+	}
+	return s
 }
 
 // SetProfile makes p the manual selection, as a user's choice through a
@@ -366,7 +383,7 @@ func (s State) Desired() Desired {
 // FirmwareSettled reports whether the firmware is done rewriting its limits,
 // as it does on every profile and charger change. Until then a limit may
 // still be reset after it is read, and writing one could collide.
-func (s State) FirmwareSettled() bool { return s.pending == nil && s.resetEnd.IsZero() }
+func (s State) FirmwareSettled() bool { return s.resetEnd.IsZero() }
 
 // Accessors for status reporting.
 

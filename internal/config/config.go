@@ -153,25 +153,26 @@ func (d patchDTO) toCore() (core.CPUPatch, error) {
 		p.MinFreq = &v
 	}
 	if d.MaxFreq != nil {
-		v, err := parseCap("max_freq", d.MaxFreq, "kHz", core.MaxKHz)
+		v, err := parseCap("max_freq", d.MaxFreq, "max", "kHz", core.MaxKHz)
 		errs = append(errs, err)
 		p.MaxFreq = &v
 	}
 	if d.MaxTemp != nil {
-		v, err := parseCap("max_temp", d.MaxTemp, "°C", core.MaxCelsius)
+		v, err := parseCap("max_temp", d.MaxTemp, "default", "°C", core.MaxCelsius)
 		errs = append(errs, err)
 		p.MaxTemp = &v
 	}
 	return p, errors.Join(errs...)
 }
 
-// parseCap accepts "max", which is T's zero value, or an integer in unit.
-func parseCap[T any](key string, v any, unit string, limit func(uint32) (T, error)) (T, error) {
+// parseCap accepts uncapped, the word for T's zero value, or an integer in
+// unit.
+func parseCap[T any](key string, v any, uncapped, unit string, limit func(uint32) (T, error)) (T, error) {
 	var zero T
 	switch v := v.(type) {
 	case string:
-		if v != "max" {
-			return zero, fmt.Errorf("%s %q: want \"max\" or an integer in %s", key, v, unit)
+		if v != uncapped {
+			return zero, fmt.Errorf("%s %q: want %q or an integer in %s", key, v, uncapped, unit)
 		}
 		return zero, nil
 	case int64:
@@ -180,7 +181,7 @@ func parseCap[T any](key string, v any, unit string, limit func(uint32) (T, erro
 		}
 		return limit(uint32(v))
 	default:
-		return zero, fmt.Errorf("%s: want \"max\" or an integer in %s, got %T", key, unit, v)
+		return zero, fmt.Errorf("%s: want %q or an integer in %s, got %T", key, uncapped, unit, v)
 	}
 }
 
@@ -235,7 +236,7 @@ func settingLines(p core.CPUPatch) []string {
 		if c, ok := p.MaxTemp.Celsius(); ok {
 			out = append(out, fmt.Sprintf("max_temp = %d", c))
 		} else {
-			out = append(out, `max_temp = "max"`)
+			out = append(out, `max_temp = "default"`)
 		}
 	}
 	return out

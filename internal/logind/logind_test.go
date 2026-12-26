@@ -14,7 +14,7 @@ import (
 
 func TestWatchResume(t *testing.T) {
 	addr := bustest.Start(t)
-	login1 := bustest.Connect(t, addr)
+	login1, conn := bustest.Connect(t, addr), bustest.Connect(t, addr)
 	if _, err := login1.RequestName("org.freedesktop.login1", dbus.NameFlagDoNotQueue); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestWatchResume(t *testing.T) {
 	notified := make(chan struct{}, 16)
 	done := make(chan error, 1)
 	go func() {
-		done <- WatchResume(ctx, bustest.Connect(t, addr), func() { notified <- struct{}{} })
+		done <- WatchResume(ctx, conn, func() { notified <- struct{}{} })
 	}()
 
 	// Until the watch is live a signal is lost, so wake up until one is seen.
@@ -54,7 +54,11 @@ func TestWatchResume(t *testing.T) {
 	emit(prepareForSleep, true)
 	emit("PrepareForShutdown", false)
 	emit(prepareForSleep, false)
-	<-notified
+	select {
+	case <-notified:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no notification on resume")
+	}
 	select {
 	case <-notified:
 		t.Error("notified for something else than a resume")

@@ -16,8 +16,8 @@ import (
 )
 
 // capConfig caps every profile at 65 °C but performance, which is uncapped.
-var capConfig = strings.Replace(enginetest.ConfigText, `max_temp = "max"`, "max_temp = 65", 1) +
-	"[profiles.performance]\nmax_temp = \"max\"\n"
+var capConfig = strings.Replace(enginetest.ConfigText, `max_temp = "default"`, "max_temp = 65", 1) +
+	"[profiles.performance]\nmax_temp = \"default\"\n"
 
 // setConfig replaces the config through the API.
 func setConfig(t *testing.T, r *enginetest.Rig, text string) error {
@@ -92,7 +92,7 @@ func TestMaxTempAfterFnQ(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 		r.Temp.Set(enginetest.FirmwareTemp)
 		r.Power.Fire()
-		time.Sleep(core.FirmwareReset - 31*time.Millisecond)
+		time.Sleep(core.ProfileReset - 31*time.Millisecond)
 		synctest.Wait()
 		if got := r.Temp.Reads(); got != reads {
 			t.Errorf("%d SMU reads while the firmware rewrites its limits", got-reads)
@@ -102,13 +102,38 @@ func TestMaxTempAfterFnQ(t *testing.T) {
 	})
 }
 
+// The firmware's last rewrite after a plug-in comes once the source change has
+// already counted.
 func TestMaxTempAfterChargerChange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := startCapped(t)
 		r.Power.Set(ec(core.Battery))
+		time.Sleep(core.SourceDebounce + 500*time.Millisecond)
 		r.Temp.Set(enginetest.FirmwareTemp)
-		time.Sleep(core.SourceDebounce)
-		wantTemp(t, r, "after the debounce", 65)
+		time.Sleep(core.ChargerReset - core.SourceDebounce - 500*time.Millisecond)
+		wantTemp(t, r, "after the last rewrite", 65)
+	})
+}
+
+// Custom mode's own limit may equal the cap pwrd last wrote: it stays, whoever
+// changes the profile.
+func TestMaxTempEqualToTheFirmwares(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := startCapped(t)
+		r.Profile.Set(core.Performance) // no cap
+		r.Temp.Set(65)
+		time.Sleep(core.ProfileReset)
+		wantTemp(t, r, "after Fn+Q", 65)
+
+		if err := r.Engine.SetProfile(ctx, core.Balanced, core.Caller{}); err != nil {
+			t.Fatal(err)
+		}
+		wantTemp(t, r, "capped again", 65)
+		r.Writer.SetFirmwareTemp(65)
+		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); err != nil {
+			t.Fatal(err)
+		}
+		wantTemp(t, r, "after pwrd's own write", 65)
 	})
 }
 

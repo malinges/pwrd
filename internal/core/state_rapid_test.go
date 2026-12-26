@@ -36,7 +36,7 @@ func genPatch(t *rapid.T, complete bool) CPUPatch {
 		p.MaxFreq = new(rapid.SampledFrom([]MaxFreq{MaxHardware, {khz: 3_000_000}, {khz: 4_500_000}}).Draw(t, "max"))
 	}
 	if set("setTemp") {
-		p.MaxTemp = new(rapid.SampledFrom([]MaxTemp{NoTempCap, {celsius: 65}, {celsius: 80}}).Draw(t, "temp"))
+		p.MaxTemp = new(rapid.SampledFrom([]MaxTemp{MaxTempDefault, {celsius: 65}, {celsius: 80}}).Draw(t, "temp"))
 	}
 	return p
 }
@@ -205,8 +205,8 @@ func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
 	if s.FirmwareSettled() != eff.WakeAt.IsZero() {
 		t.Fatalf("settled %v, WakeAt %v", s.FirmwareSettled(), eff.WakeAt)
 	}
-	if obs.Profile != before.Written() && s.FirmwareSettled() {
-		t.Fatal("settled at once after a profile change pwrd didn't make")
+	if s.FirmwareSettled() && (obs.Profile != before.Written() || s.pending != nil) {
+		t.Fatal("settled right after a profile or charger change")
 	}
 	m.s = s
 }

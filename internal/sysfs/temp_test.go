@@ -136,3 +136,19 @@ func TestTempLimitWriteUnknownCPU(t *testing.T) {
 		t.Errorf("command sent: %q", got)
 	}
 }
+
+// A command must never run with the arguments of an earlier one.
+func TestTempLimitWriteSendsArgumentsFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := smuRoot(t, 100)
+		if err := os.Remove(root.path(smuArgs)); err != nil {
+			t.Fatal(err)
+		}
+		if err := (TempLimit{root}).Write(65); err == nil {
+			t.Error("Write succeeded without its argument")
+		}
+		if got := readFile(t, root, smuCommand); got != "\x01\x00\x00\x00" {
+			t.Errorf("command sent: %q", got)
+		}
+	})
+}

@@ -16,7 +16,7 @@
     boost     b
     min_freq  s  "lowest" or "lowest_nonlinear"
     max_freq  s  "max" or a frequency in kHz, as a decimal string
-    max_temp  s  "max" (the firmware's own limit) or a CPU temperature cap in °C, as a decimal string
+    max_temp  s  "default" (what the firmware sets) or a CPU temperature cap in °C, as a decimal string
   An override may carry any subset of the keys. Unknown keys are rejected.
 
   Errors:
@@ -84,7 +84,7 @@
          Empty when it applies them. -->
     <property type="s" name="CpuNotManaged" access="read"/>
     <!-- Why pwrd doesn't apply Cpu's max_temp: the ryzen_smu module isn't loaded, or its power table isn't one
-         pwrd knows. Empty when it applies it, or when max_temp is "max". -->
+         pwrd knows. Empty when it applies it, or when max_temp is "default". -->
     <property type="s" name="MaxTempNotManaged" access="read"/>
     <!-- The override as set, empty when there is none. -->
     <property type="a{sv}" name="Override" access="read"/>

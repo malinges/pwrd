@@ -106,7 +106,7 @@ type CPU interface {
 	Apply(s core.CPUSettings) ([]CPUChange, error)
 }
 
-// ErrTempNotManaged is returned by TempLimiter.Read when the CPU's temperature
+// ErrTempNotManaged is returned by a TempLimiter when the CPU's temperature
 // limit can't be reached: no driver, or hardware it isn't known for.
 var ErrTempNotManaged = errors.New("CPU temperature limit not available")
 
