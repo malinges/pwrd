@@ -125,7 +125,8 @@ on the Legion Pro 5 16ADR10) slows the CPU all the time.
 .IP
 A cap needs the
 .B ryzen_smu
-kernel module and a CPU whose power table pwrd knows (version 0x540208).
+kernel module (restart pwrd after installing it) and a CPU whose power table
+pwrd knows (version 0x540208).
 Without them the other settings still apply, and
 .BR pwrctl (1)
 says why this one doesn't. The firmware resets its limit on every profile and

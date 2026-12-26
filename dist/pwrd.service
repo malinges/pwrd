@@ -3,9 +3,10 @@
 Description=Power control daemon
 Documentation=https://github.com/malinges/pwrd
 # The EC power source is read through ec_sys's debugfs file, which plain
-# access can't autoload; pwrd itself never loads modules.
-Wants=modprobe@ec_sys.service
-After=modprobe@ec_sys.service
+# access can't autoload; pwrd itself never loads modules. ryzen_smu, for
+# max_temp, is optional, and its files must exist for ReadWritePaths below.
+Wants=modprobe@ec_sys.service modprobe@ryzen_smu.service
+After=modprobe@ec_sys.service modprobe@ryzen_smu.service
 # pwrd serves ppd's D-Bus names; the two can't run together.
 Conflicts=power-profiles-daemon.service
 Before=multi-user.target display-manager.target
@@ -30,6 +31,9 @@ ReadWritePaths=/sys/devices/system/cpu/cpufreq
 ReadOnlyPaths=/sys/devices/system/cpu/cpufreq/boost
 # Missing until its driver loads: ignored, so pwrd starts and says so itself.
 ReadWritePaths=-/sys/class/platform-profile/platform-profile-0/profile
+# For max_temp: these two pass any command to the CPU's SMU; pwrd sends one.
+ReadWritePaths=-/sys/kernel/ryzen_smu_drv/smu_args
+ReadWritePaths=-/sys/kernel/ryzen_smu_drv/mp1_smu_cmd
 ProtectKernelTunables=yes
 ProtectHome=yes
 PrivateTmp=yes

@@ -13,6 +13,7 @@ license=('GPL-3.0-or-later')
 # polkit files for its names, which pwrd's mirror relies on.
 depends=('power-profiles-daemon' 'polkit' 'dbus' 'util-linux')
 makedepends=('go' 'git')
+optdepends=('ryzen_smu: for max_temp, the CPU temperature cap')
 install=pwrd.install
 backup=('etc/pwrd/pwrd.toml')
 options=('!debug')

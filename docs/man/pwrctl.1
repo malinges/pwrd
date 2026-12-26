@@ -119,7 +119,9 @@ name and power-profiles-daemon's; charger detection reading the embedded
 controller (model and DSDT match,
 .B ec_sys
 loaded, debugfs readable); the CPU settings applied (amd-pstate in active
-mode); no apply error; and the config file valid and the one pwrd loaded.
+mode); a configured
+.B max_temp
+applied; no apply error; and the config file valid and the one pwrd loaded.
 Units are read from systemd over D-Bus, the hardware checks from what pwrd
 reports, since they need root; with pwrd down those are skipped.
 .TP

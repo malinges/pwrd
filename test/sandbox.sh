@@ -29,6 +29,8 @@ try_write() {
 	v=$(cat "$1" 2>/dev/null) || { echo unreadable; return; }
 	if (printf '%s\n' "$v" > "$1") 2>/dev/null; then echo writable; else echo blocked; fi
 }
+# Opens for writing but writes nothing: any write to these can reach the SMU.
+openable() { if (: >> "$1") 2>/dev/null; then echo writable; else echo blocked; fi; }
 readable() { head -c 1 "$1" >/dev/null 2>&1 && echo readable || echo unreadable; }
 
 expect 0 "$(id -u)" "uid"
@@ -43,6 +45,14 @@ expect blocked "$(try_write /sys/devices/system/cpu/cpufreq/boost)" "global boos
 expect blocked "$(try_write /sys/firmware/acpi/platform_profile)" "legacy platform profile"
 expect blocked "$(try_write /sys/kernel/mm/transparent_hugepage/enabled)" "THP"
 expect blocked "$(try_write /proc/sys/vm/swappiness)" "sysctl"
+smu=/sys/kernel/ryzen_smu_drv
+if [ -d "$smu" ]; then
+	for f in smu_args mp1_smu_cmd; do expect writable "$(openable "$smu/$f")" "ryzen_smu $f"; done
+	for f in smn rsmu_cmd hsmp_smu_cmd; do expect blocked "$(openable "$smu/$f")" "ryzen_smu $f"; done
+	expect readable "$(readable "$smu/pm_table")" "ryzen_smu pm_table"
+else
+	echo "skip  ryzen_smu: not loaded"
+fi
 expect readable "$(readable /sys/kernel/debug/ec/ec0/io)" "EC (needs ec_sys loaded)"
 expect readable "$(readable /sys/firmware/acpi/tables/DSDT)" "DSDT"
 expect readable "$(readable /sys/class/power_supply/ADP0/online)" "power_supply"

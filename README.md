@@ -14,7 +14,8 @@ pwrd is written for and tested on one laptop, the Legion Pro 5 16ADR10. It needs
 - exactly one platform profile handler, with the profiles `low-power`, `balanced`,
   `performance`, `max-power` and `custom`;
 - a mains supply named `ADP0`. The charger type comes from this model's embedded
-  controller, or from sysfs with less detail when that can't be read.
+  controller, or from sysfs with less detail when that can't be read;
+- optionally, the `ryzen_smu` module, for the CPU temperature cap (`max_temp`).
 
 It also follows this model's firmware rule: `performance`, `max-power` and `custom` only run
 on the slim-tip charger, not on battery or USB-C. Other laptops may have different rules, and
