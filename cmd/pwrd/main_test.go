@@ -159,6 +159,23 @@ func TestDaemon(t *testing.T) {
 		t.Errorf("profile file = %s, want custom", got)
 	}
 
+	// On resume pwrd reads everything again, without waiting for the resync.
+	if _, err := client.RequestName("org.freedesktop.login1", dbus.NameFlagDoNotQueue); err != nil {
+		t.Fatal(err)
+	}
+	const governor = "sys/devices/system/cpu/cpufreq/policy0/scaling_governor"
+	if err := os.WriteFile(filepath.Join(root, governor), []byte("powersave\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Emit("/org/freedesktop/login1", "org.freedesktop.login1.Manager.PrepareForSleep", false); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); read(t, root, governor) != "performance"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("drift not corrected on resume")
+		}
+	}
+
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("run: %v", err)

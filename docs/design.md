@@ -35,10 +35,12 @@
   - A watch that fails is logged and not reopened. *Why:* the 60 s resync still converges, and these sockets don't fail in practice.
   - A failed reconcile (read, write, CPU apply, state save) is retried with exponential backoff from 1 s up to the resync period, and reported in `LastError`. A command whose state change was accepted but couldn't be applied returns `ErrNotApplied`; the change stays and is retried with everything else. *Why:* the state is the intent; the hardware converges to it.
   - Status leaves the engine through one `Feed` per API consumer: the latest snapshot replaces the previous one and a capacity-1 channel signals it, while released holds accumulate until taken. *Why:* a slow D-Bus connection can never block the control loop, and no `ProfileReleased` signal is lost.
+  - `Notify` lets anything else ask for a reconcile; the logind watch uses it on resume. *Why a separate way in:* it has no value to read, unlike a `Sensor`.
   - Changes the CPU adapter makes while pwrd's desired settings are unchanged are logged as drift (someone else wrote sysfs).
 - **adapters**:
   - `sysfs` (the profile sensor via inotify, the CPU writer, the profile writer; the root path is configurable),
   - `uevent` (netlink),
+  - `logind` (the resume signal),
   - `store` (the TOML config and state files, with durable writes),
   - `dbus` (our own interface and the ppd mirror, both thin translations into engine commands).
 - **cmd/pwrd** only wires the adapters together. **cmd/pwrctl** and **cmd/pwrd-notify** are D-Bus clients, sharing `apiclient` (calls, properties and the watcher).
@@ -88,7 +90,7 @@
 - **Running profile = selected profile if allowed on the current source, otherwise balanced.** This is a pure core function that mirrors the firmware.
   - *Why:* the profile file only shows the selection, and nothing else reports what the firmware is actually running.
   - The CPU mapping is applied to the running profile. *Why:* on battery with custom selected, the firmware runs balanced, so balanced CPU settings are the ones that match.
-- Periodic resync every 60 s, with diff-apply and drift logging. *Why:* it catches missed events and writes from other tools. A resume hook isn't needed, because the suspend tests showed the settings survive resume.
+- Periodic resync every 60 s, with diff-apply and drift logging. *Why:* it catches missed events and writes from other tools. logind's `PrepareForSleep` signal triggers the same reconcile on resume. *Why:* the DSDT rewrites the firmware's limits on resume, which would lift a `max_temp` cap for up to a minute; the other settings survived the suspend tests. A missed signal is covered by the resync.
 
 ## Policy
 - **CPU mapping:** profile × source → governor, EPP, boost, min_freq, max_freq and max_temp. pwrd owns max freq. *Why:* everything lives in one place, and per-source caps become possible.

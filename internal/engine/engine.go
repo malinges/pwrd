@@ -115,9 +115,10 @@ func (e *Engine) Feed() *Feed {
 // Ready is closed once the first reconcile has run and commands are served.
 func (e *Engine) Ready() <-chan struct{} { return e.ready }
 
-// notify is the sensors' callback: a non-blocking send on a capacity-1
-// channel, so a burst coalesces into one reconcile.
-func (e *Engine) notify() {
+// Notify says that something may have changed, so every input is read again
+// and the state applied. It is a non-blocking send on a capacity-1 channel: a
+// burst coalesces into one reconcile.
+func (e *Engine) Notify() {
 	select {
 	case e.wake <- struct{}{}:
 	default:
@@ -131,10 +132,10 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer close(e.stopped)
 
 	// Subscribe before the first read, so a change during startup is seen.
-	if err := e.opts.Profile.Subscribe(ctx, e.notify); err != nil {
+	if err := e.opts.Profile.Subscribe(ctx, e.Notify); err != nil {
 		return fmt.Errorf("watch platform profile: %w", err)
 	}
-	if err := e.opts.Power.Subscribe(ctx, e.notify); err != nil {
+	if err := e.opts.Power.Subscribe(ctx, e.Notify); err != nil {
 		return fmt.Errorf("watch power source: %w", err)
 	}
 

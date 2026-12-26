@@ -22,6 +22,7 @@ import (
 	"github.com/malinges/pwrd/internal/config"
 	"github.com/malinges/pwrd/internal/engine"
 	"github.com/malinges/pwrd/internal/journal"
+	"github.com/malinges/pwrd/internal/logind"
 	"github.com/malinges/pwrd/internal/mirror"
 	"github.com/malinges/pwrd/internal/power"
 	"github.com/malinges/pwrd/internal/store"
@@ -116,11 +117,12 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	errs := make(chan error, 3)
+	errs := make(chan error, 4)
 	for name, f := range map[string]func(context.Context) error{
 		"engine": eng.Run,
 		"api":    func(ctx context.Context) error { return a.Run(ctx, apiFeed) },
 		"mirror": func(ctx context.Context) error { return m.Run(ctx, mirrorFeed) },
+		"logind": func(ctx context.Context) error { return logind.WatchResume(ctx, conn, eng.Notify) },
 	} {
 		wg.Go(func() {
 			if err := f(ctx); err != nil {
