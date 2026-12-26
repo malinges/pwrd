@@ -244,9 +244,6 @@ func (e *Engine) reconcile() {
 		e.log.Info("power source changed", "from", before.Source(), "to", e.s.Source(),
 			"selected", e.s.Selected(), "adapter_watts", e.power.AdapterWatts)
 	}
-	if !eff.WakeAt.IsZero() {
-		e.observeTimer.Reset(time.Until(eff.WakeAt))
-	}
 	e.effects(eff)
 	e.apply()
 }
@@ -275,11 +272,12 @@ func (e *Engine) apply() error {
 			errs = append(errs, fmt.Errorf("write platform profile %s: %w", d.Profile, err))
 		} else {
 			e.log.Info("platform profile written", "profile", d.Profile, "from", e.s.Written())
-			e.s = e.s.ProfileWritten(d.Profile)
-			// The firmware has just rewritten its limits.
-			e.temp = core.TempLimit{}
+			e.s = e.s.ProfileWritten(d.Profile, time.Now())
 			d = e.s.Desired()
 		}
+	}
+	if t := e.s.WakeAt(); !t.IsZero() {
+		e.observeTimer.Reset(time.Until(t))
 	}
 
 	changes, err := e.opts.CPU.Apply(d.CPU)

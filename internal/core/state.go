@@ -15,11 +15,11 @@ import (
 // bring both signals up.
 const SourceDebounce = 2 * time.Second
 
-// How long the firmware gets to rewrite its limits after a change pwrd didn't
-// make. pwrd hears of an Fn+Q press about 30 ms before the rewrite, which takes
-// about 40 ms. After a slim-tip plug-in the last one can come 3 s later.
+// How long the firmware gets to rewrite its limits after a change. It does so
+// at once, then again: seen up to 1 s after a profile change on USB-C, and 3 s
+// after a slim-tip plug-in.
 const (
-	ProfileReset = time.Second
+	ProfileReset = 2 * time.Second
 	ChargerReset = 4 * time.Second
 )
 
@@ -59,10 +59,6 @@ type Effects struct {
 	// OverrideDropped: the override was cleared because the config it applied
 	// to changed and it no longer validates.
 	OverrideDropped error
-	// WakeAt, when not zero, is when Observe must run again even without an
-	// event, to commit a pending source change or once the firmware has
-	// rewritten its limits.
-	WakeAt time.Time
 }
 
 // Desired is what the shell must make true.
@@ -105,7 +101,7 @@ type State struct {
 	refused bool
 	pending *pending
 	// resetEnd is when the firmware is done rewriting its limits after a
-	// profile or charger change pwrd didn't make; zero when it is.
+	// profile or charger change; zero when it is.
 	resetEnd time.Time
 
 	holds      map[Cookie]Hold
@@ -142,10 +138,8 @@ func Start(cfg Config, mem Memory, obs Observation) State {
 // hold and clears the override. It is folded in after the power reading,
 // which says what source the choice was made on.
 //
-// After either change the firmware rewrites its limits, so Observe asks to run
-// again once it is done.
+// Observe must run again at WakeAt, even without an event.
 func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
-	var wakeAt time.Time
 	switch reading := obs.power(); {
 	case reading == (power{s.source, s.refused}):
 		if s.pending != nil {
@@ -155,7 +149,6 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	case s.pending == nil || s.pending.power != reading:
 		s.pending = &pending{power: reading, since: now, chosen: s.pending != nil && s.pending.chosen}
 		s = s.resetUntil(now.Add(ChargerReset))
-		wakeAt = now.Add(SourceDebounce)
 	case now.Sub(s.pending.since) >= SourceDebounce:
 		chosen := s.pending.chosen
 		s.pending = nil
@@ -167,8 +160,6 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 				s.selected, s.cause = p, Cause{Kind: CauseRemembered}
 			}
 		}
-	default:
-		wakeAt = s.pending.since.Add(SourceDebounce)
 	}
 
 	var eff Effects
@@ -179,11 +170,18 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	}
 	if !now.Before(s.resetEnd) {
 		s.resetEnd = time.Time{}
-	} else if wakeAt.IsZero() || s.resetEnd.Before(wakeAt) {
-		wakeAt = s.resetEnd
 	}
-	eff.WakeAt = wakeAt
 	return s, eff
+}
+
+// WakeAt is when Observe must run again even without an event, to commit a
+// pending source change or once the firmware has rewritten its limits. It is
+// zero when neither is awaited.
+func (s State) WakeAt() time.Time {
+	if s.pending != nil {
+		return s.pending.since.Add(SourceDebounce) // before resetEnd
+	}
+	return s.resetEnd
 }
 
 // resetUntil extends the wait for the firmware to t.
@@ -225,10 +223,10 @@ func (s State) manual(p Profile, c Cause) (State, Effects) {
 	return s, eff
 }
 
-// ProfileWritten records that the shell wrote p to the profile file.
-func (s State) ProfileWritten(p Profile) State {
+// ProfileWritten records that the shell wrote p to the profile file at now.
+func (s State) ProfileWritten(p Profile, now time.Time) State {
 	s.written = p
-	return s
+	return s.resetUntil(now.Add(ProfileReset))
 }
 
 // ErrUnavailable is returned when holding a profile the current source

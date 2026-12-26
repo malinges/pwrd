@@ -1,4 +1,4 @@
-# pwrd: power control daemon, design (v32)
+# pwrd: power control daemon, design (v33)
 
 ## Principles
 - Idiomatic at every layer.
@@ -17,7 +17,7 @@
 
 ## Architecture: functional core, imperative shell
 - **core** is pure.
-  - `State` is an immutable value built by `Start(config, memory, observation)`. `Observe(observation, now)` and the commands (`SetProfile`, `AddHold`, `ReleaseHold`, `ReleaseOwner`, `SetOverride`, `ReplaceConfig`, ...) each return a new `State` plus `Effects` (released holds to signal, memory to save, the next time to observe again). `Desired()` gives the profile to write and the CPU settings to apply.
+  - `State` is an immutable value built by `Start(config, memory, observation)`. `Observe(observation, now)` and the commands (`SetProfile`, `AddHold`, `ReleaseHold`, `ReleaseOwner`, `SetOverride`, `ReplaceConfig`, ...) each return a new `State` plus `Effects` (released holds to signal, memory to save). `Desired()` gives the profile to write and the CPU settings to apply, and `WakeAt()` when to observe again without an event.
   - `NewConfig` validates the config; `internal/config` and `internal/statefile` parse the TOML text into core values.
   - Values in, values out, no I/O. *Why:* every rule can be tested exhaustively in milliseconds.
   - pwrd knows the file's value (`written`): last observed, or last written successfully, which the shell reports with `ProfileWritten`. Any other value observed is a manual change. A failed write leaves `written` alone, so the next reading isn't mistaken for a manual change.
@@ -115,7 +115,7 @@
   - **The hardware holds one value, which the firmware and pwrd both write,** so the pure `core.TempLimit` remembers the firmware's limit and pwrd's last write. A reading other than that write is a new limit from the firmware, or from another program: they look the same. The target is the lower of that limit and the cap. *Why:* that one rule never raises the limit above the firmware's, respects custom mode's own setting, and restores the limit when the cap goes.
     - Accepted: if pwrd starts while its cap is still in place, it takes the cap for the firmware's limit, so a higher cap or `default` counts only from the next mode or charger change.
     - After a profile or charger change, the firmware has rewritten the limit, so pwrd forgets both values and takes what it reads for the firmware's. *Why:* custom mode's limit can equal the last cap, which a comparison would take for pwrd's own write.
-  - **pwrd leaves the limit alone until the firmware is done rewriting it:** for 1 s after a profile change pwrd didn't make, and 4 s after a charger change, whose last rewrite can come 3 s after a slim-tip plug-in (`_Q31`; on USB-C it takes about 1 s). *Why wait:* pwrd hears of an Fn+Q press about 30 ms before the firmware writes the limit (traced 2026-12-26). Reading at once would find the cap still there and miss the reset until the resync, and writing could collide with the firmware's own SMU commands. After pwrd's own profile write there is no wait: the firmware's writes run inside pwrd's own write call, so they are done when it returns (traced 2026-12-26 for every mode).
+  - **pwrd leaves the limit alone until the firmware is done rewriting it:** for 2 s after a profile change, whoever makes it, and 4 s after a charger change. *Why wait:* the firmware rewrites it once at once, then again: seen up to 1 s after a profile change on USB-C (`_Q74`) and 3 s after a slim-tip plug-in (`_Q31`), traced 2026-12-26. A cap set in between is lost until the resync, and writing it could collide with the firmware's own SMU commands. Also, pwrd hears of an Fn+Q press about 30 ms before the first rewrite.
   - **Written through the `ryzen_smu` module's `smu_args` and `mp1_smu_cmd`,** command `0x3f`. *Why not `ryzenadj`:* it is a process per change with output to parse, and does far more than needed. *Why not the module's `smn` file, which ryzenadj uses:* pwrd would hardcode register addresses and run the SMU exchange itself, outside the driver's lock. *Why not the firmware's `cpu_temp`:* it only applies in custom mode, and starts at 85 °C.
     - The table is read twice, 20 ms apart, and every write is read back. *Why:* the first read after a pause can be old. The SMU can also refuse a request that comes less than about 0.7 ms after another, and the module reports that as a success, for reads and writes alike (fix proposed upstream: [ryzen_smu #68](https://github.com/amkillam/ryzen_smu/pull/68)).
     - Only power table version `0x540208` is known. With another one, or without the module, `MaxTempNotManaged` says why and the other settings still apply, as with `CpuNotManaged`. Without a cap, pwrd never touches the module.
@@ -294,6 +294,7 @@
   | Mode | Source | Fast | Slow | STAPM | Current | Tctl | dGPU limit |
   |---|---|---|---|---|---|---|---|
   | low-power | battery | 54 W | 45 W | 45 W | 60 A | 100 °C | 55 W |
+  | low-power | USB-C, 65 W | 25 W | 25 W | 25 W | 40 A | 100 °C | not read |
   | low-power | USB-C, 100 W | 45 W | 40 W | 35 W | 55 A | 100 °C | 30 W |
   | low-power | slim tip | 75 W | 65 W | 55 W | 108 A | 100 °C | 40–60 W |
   | balanced | battery | 65 W | 60 W | 45 W | 70 A | 100 °C | 55 W |
@@ -305,10 +306,10 @@
   | max-power | slim tip | 145 W | 125 W | 120 W | 118 A | 100 °C | 100–115 W |
 
   - The dGPU limit falls as the CPU draws more, on the slim tip at least. nvidia-powerd probably does it: without it the limit stayed at 50 W.
-  - On USB-C the limits also follow `DGDF`, which depends on the mode too: with the 100 W charger it is 2 in balanced and 3 in low-power.
+  - On USB-C the limits also follow `DGDF`, which depends on the mode too: with the 100 W charger it is 2 in balanced and 3 in low-power, with 65 W it is 3 and 4.
   - The `lenovo-wmi-other` PPT attributes are custom mode's settings, not the live limits. Max-power ignores them (measured 2026-12-24, all-core load): it peaked at 149 W, then held 100 °C at about 118–128 W.
 - **What rewrites the limits** (traced 2026-12-25 and 26 with pwrmon, BIOS RLCN34WW; the DSDT sets every one through `SALB`):
-  - **Every mode change and charger change rewrites all of them,** whether by Fn+Q or a write to the profile file. So does resume, while the system is still waking (`_WAK`, measured 2026-12-26). On USB-C, `_Q74` does it again within 1 s of plugging in or unplugging.
+  - **Every mode change and charger change rewrites all of them,** whether by Fn+Q or a write to the profile file. So does resume, while the system is still waking (`_WAK`, measured 2026-12-26). On USB-C, `_Q74` does it again within 1 s of a mode change, of plugging in and of unplugging.
   - **In balanced and performance, the EC rewrites slow and STAPM about every 11 s** (query `_QA0`), the first time 1 to 8 s after the mode change. In balanced it raises the DSDT's 85/70 W to 95/80 W, and at times goes back to 85/70 W; what decides isn't known.
   - **On battery, nvidia-powerd rewrites STAPM** every 1 to 5 s (45 W each time seen).
   - Between mode and charger changes, nothing was seen rewriting Tctl, fast or the current limit.

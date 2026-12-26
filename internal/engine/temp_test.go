@@ -46,17 +46,24 @@ func wantTemp(t *testing.T, r *enginetest.Rig, when string, want uint32) {
 	}
 }
 
+// setProfile changes the profile through the API and waits for the firmware's
+// rewrites, which end with a late one.
+func setProfile(t *testing.T, r *enginetest.Rig, p core.Profile, firmware uint32) {
+	t.Helper()
+	if err := r.Engine.SetProfile(ctx, p, core.Caller{}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	r.Temp.Set(firmware)
+	time.Sleep(core.ProfileReset - time.Second)
+}
+
 func TestMaxTemp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := startCapped(t)
-		// pwrd's own profile writes are capped at once: no wait.
-		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Performance, enginetest.FirmwareTemp)
 		wantTemp(t, r, "uncapped profile", enginetest.FirmwareTemp)
-		if err := r.Engine.SetProfile(ctx, core.Balanced, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Balanced, enginetest.FirmwareTemp)
 		wantTemp(t, r, "back to the capped one", 65)
 		// Without a profile change the firmware doesn't reset the limit: pwrd
 		// restores it.
@@ -125,14 +132,9 @@ func TestMaxTempEqualToTheFirmwares(t *testing.T) {
 		time.Sleep(core.ProfileReset)
 		wantTemp(t, r, "after Fn+Q", 65)
 
-		if err := r.Engine.SetProfile(ctx, core.Balanced, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Balanced, enginetest.FirmwareTemp)
 		wantTemp(t, r, "capped again", 65)
-		r.Writer.SetFirmwareTemp(65)
-		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Performance, 65)
 		wantTemp(t, r, "after pwrd's own write", 65)
 	})
 }
@@ -194,16 +196,12 @@ func TestMaxTempNotManagedIsNotAFailure(t *testing.T) {
 			t.Errorf("the other settings aren't applied: %+v", got)
 		}
 		// Nothing is missing in a profile without a cap.
-		if err := r.Engine.SetProfile(ctx, core.Performance, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Performance, enginetest.FirmwareTemp)
 		if st := status(t, r); st.MaxTempNotManaged != "" {
 			t.Errorf("MaxTempNotManaged = %q without a cap", st.MaxTempNotManaged)
 		}
 		// The module loads later.
-		if err := r.Engine.SetProfile(ctx, core.Balanced, core.Caller{}); err != nil {
-			t.Fatal(err)
-		}
+		setProfile(t, r, core.Balanced, enginetest.FirmwareTemp)
 		r.Temp.SetErrs(nil, nil)
 		time.Sleep(engine.Resync)
 		wantTemp(t, r, "module loaded", 65)

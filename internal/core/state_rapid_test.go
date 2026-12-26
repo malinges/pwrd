@@ -198,12 +198,12 @@ func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
 	if s.ChargerRefused() && s.Source() != Battery {
 		t.Fatalf("charger refused on %s", s.Source())
 	}
-	if !eff.WakeAt.IsZero() && !eff.WakeAt.After(m.now) {
-		t.Fatalf("WakeAt %v not after now %v", eff.WakeAt, m.now)
+	if !s.WakeAt().IsZero() && !s.WakeAt().After(m.now) {
+		t.Fatalf("WakeAt %v not after now %v", s.WakeAt(), m.now)
 	}
 	// Never left waiting without a wake-up to end it.
-	if s.FirmwareSettled() != eff.WakeAt.IsZero() {
-		t.Fatalf("settled %v, WakeAt %v", s.FirmwareSettled(), eff.WakeAt)
+	if s.FirmwareSettled() != s.WakeAt().IsZero() {
+		t.Fatalf("settled %v, WakeAt %v", s.FirmwareSettled(), s.WakeAt())
 	}
 	if s.FirmwareSettled() && (obs.Profile != before.Written() || s.pending != nil) {
 		t.Fatal("settled right after a profile or charger change")
@@ -212,9 +212,12 @@ func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
 }
 
 func (m *machine) Write(t *rapid.T) {
-	m.s = m.s.ProfileWritten(m.s.Desired().Profile)
+	m.s = m.s.ProfileWritten(m.s.Desired().Profile, m.now)
 	if m.s.Written() != m.s.Desired().Profile {
 		t.Fatal("write did not converge")
+	}
+	if m.s.FirmwareSettled() || !m.s.WakeAt().After(m.now) {
+		t.Fatalf("settled right after a profile write, or no wake-up: %v", m.s.WakeAt())
 	}
 }
 
