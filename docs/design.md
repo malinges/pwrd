@@ -53,7 +53,7 @@
     - `ADPI`=1 means USB-C only.
     - `ADPT`=0 with `APTS`=3 means a USB-C charger that's connected but too weak, and the firmware runs on battery. But `APTS` is set a moment after the port's uevent with no event of its own, and it stays 3 after the charger is unplugged (observed 2026-12-24), so pwrd doesn't use it: an online USB-C port on battery is the signal (see `ChargerRefused`).
     - Byte 0x50 is the adapter's wattage, confirmed by a second USB-C combo: 94 at 4.7 A (≈ 94 W), 100 at 5 A, 245 for the slim tip, 0 when refused or on battery. pwrd can report it directly, which gives the planned high-power vs low-power charger tiers.
-    - `DGDF` (0xBA) is the firmware's **dGPU** power-limit level, not the CPU's. EC query `_Q1E` sends NVIDIA notification `0xD1 + DGDF` to the GPU. Measured: 0 for the slim tip, 2 for 100 W USB-C, 3 for 94 W USB-C. Expose it read-only for status, since pwrd doesn't control it. The firmware also tiers the **CPU** limits by charger; see the firmware model.
+    - `DGDF` (0xBA) is the firmware's **dGPU** power-limit level, not the CPU's. EC query `_Q1E` sends NVIDIA notification `0xD1 + DGDF` to the GPU. Measured in balanced: 0 for the slim tip, 2 for 100 W USB-C, 3 for 94 W USB-C; in low-power, 3 for 100 W USB-C. Expose it read-only for status, since pwrd doesn't control it. The firmware also tiers the **CPU** limits by charger; see the firmware model.
     - Working decode of `APTS` (the value the WMI adapter-type query returns): 0 = none or slim tip, 2 = USB-C accepted, 3 = USB-C refused.
   - *Why:* sysfs power_supply can't tell "USB-C only" from "USB-C + slim tip", but the EC can, with one reading of its state.
   - EC fields send no notification of their own. pwrd re-reads them on every power_supply uevent and on the resync. *Why:* every measured adapter change, including adding the slim tip while USB-C is in, sent at least one uevent.
@@ -273,13 +273,30 @@
   - The firmware's own users of these fields:
     - the ideapad `GBMD` method sets bit 15 when `ADPI`=1 and bit 16 when `ADPI`=2 (`ADPI`=2 is still unknown, maybe a weak USB-C charger);
     - Lenovo "other" WMI (`GZFD.WMAE`, feature ID `0x03030000`) returns `APTS`/`PDTT`.
-- **The firmware lowers the CPU limits per charger,** as measured in the SMU PM table (`ryzen_smu`, table version `0x540208`, read as root). Index pairs are limit/value: 0 STAPM, 2 fast PPT, 4 slow PPT, 8 a current limit, 10 Tctl.
-  - Slim tip, balanced: STAPM 80 W, fast 102 W, slow 95 W, current limit 108 A, Tctl 100 °C.
-  - 100 W USB-C, balanced: STAPM 45 W, fast 55 W, slow 50 W, current limit 60 A, Tctl 100 °C.
-  - 94 W USB-C, balanced: STAPM 35 W, fast 45 W, slow 40 W, current limit 55 A, Tctl 100 °C. The firmware tiers the CPU limits by adapter wattage, the same way it tiers the dGPU level (`DGDF`).
-  - **The firmware re-applies all limits on a charger change.** A ryzenadj fast limit of 78 W and Tctl of 95 °C were replaced by the firmware's values after switching chargers.
-  - ryzenadj's STAPM (`-a`) and slow (`-c`) settings didn't take effect on this chip; fast (`-b`) and Tctl (`-f`) did.
-  - The `lenovo-wmi-other` PPT attributes don't follow any of this: they're custom mode's settings, not the live limits. Max-power ignores them (measured 2026-12-24, slim tip, all-core load): with `ppt_pl1_spl` 70, `ppt_pl2_sppt` 75, `ppt_pl3_fppt` 80 and `cpu_temp` 85, the package peaked at 149 W, then the firmware held Tctl at 100 °C at about 118–128 W, all cores at 4.8–4.9 GHz. In max-power, only the CPU's own controls (`max_freq`, boost) cap it.
+- **The firmware sets the CPU limits per mode and charger,** as measured in the SMU power table (`ryzen_smu`'s `pm_table`, version `0x540208`, readable without root). The table's layout is mapped in `docs/pm-table.md` of pwrmon, a separate investigation tool, not published yet; after a pause, its first read can return old data, so read twice.
+
+  | Mode | Source | Fast | Slow | STAPM | Current | Tctl | dGPU limit |
+  |---|---|---|---|---|---|---|---|
+  | low-power | battery | 54 W | 45 W | 45 W | 60 A | 100 °C | 55 W |
+  | low-power | USB-C, 100 W | 45 W | 40 W | 35 W | 55 A | 100 °C | 30 W |
+  | low-power | slim tip | 75 W | 65 W | 55 W | 108 A | 100 °C | 40–60 W |
+  | balanced | battery | 65 W | 60 W | 45 W | 70 A | 100 °C | 55 W |
+  | balanced | USB-C, 94 W | 45 W | 40 W | 35 W | 55 A | 100 °C | not read |
+  | balanced | USB-C, 100 W | 55 W | 50 W | 45 W | 60 A | 100 °C | 40 W |
+  | balanced | slim tip | 102 W | 95 W | 80 W | 108 A | 100 °C | 90–105 W |
+  | performance | slim tip | 145 W | 125 W | 105 W | 115 A | 100 °C | 100–115 W |
+  | max-power | slim tip | 145 W | 125 W | 120 W | 118 A | 100 °C | 100–115 W |
+
+  - The dGPU limit falls as the CPU draws more, on the slim tip at least. nvidia-powerd probably does it: without it the limit stayed at 50 W.
+  - On USB-C the limits also follow `DGDF`, which depends on the mode too: with the 100 W charger it is 2 in balanced and 3 in low-power.
+  - The `lenovo-wmi-other` PPT attributes are custom mode's settings, not the live limits. Max-power ignores them (measured 2026-12-24, all-core load): it peaked at 149 W, then held 100 °C at about 118–128 W.
+- **What rewrites the limits** (traced 2026-12-25 and 26 with pwrmon, BIOS RLCN34WW; the DSDT sets every one through `SALB`):
+  - **Every mode change and charger change rewrites all of them,** whether by Fn+Q or a write to the profile file. The DSDT does the same on resume, not measured yet.
+  - **In balanced and performance, the EC rewrites slow and STAPM about every 11 s** (query `_QA0`), the first time 1 to 8 s after the mode change. In balanced it raises the DSDT's 85/70 W to 95/80 W, and at times goes back to 85/70 W; what decides isn't known.
+  - **On battery, nvidia-powerd rewrites STAPM** every 1 to 5 s (45 W each time seen).
+  - Between mode and charger changes, nothing was seen rewriting Tctl, fast or the current limit.
+  - Queries `_Q30` and `_Q31` switch between two sets of limits with different STAPM values. Their trigger isn't known.
+- **ryzenadj can set STAPM, fast, slow and Tctl on this chip.** In max-power all three power limits held for the minute watched. In balanced, slow and STAPM last until the next `_QA0`; a Tctl of 65 °C held for over an hour, through some 400 of them.
 - The raw captures and dumps are in `testdata/raw/`, which is never committed (battery serials, the vendor DSDT); the committed fixtures are minimal ones derived from it.
 
 ## Open questions
@@ -287,7 +304,12 @@
 
 ## Deferred
 - Charger wattage reporting in pwrctl and the frontend. The data is already there as `AdapterWatts`.
-- Report the live CPU limits (STAPM, fast, slow, Tctl) from the SMU PM table, as an optional adapter when `ryzen_smu` (out-of-tree) is loaded.
-- Re-apply user CPU limits (ryzenadj-style) after charger and mode changes, because the firmware overwrites them. This would need SMU write access, which goes beyond pwrd's current zero-capability sandbox and needs its own design.
-- Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every charger change.
+- **A maximum CPU temperature (Tctl) per mode and power source.** *Why:* capping balanced at 65 °C on the slim tip keeps the fans low under all-core load (at most 2400 of 5100 rpm after five minutes) while short bursts keep the full clock. *Why Tctl rather than a power limit:* nothing rewrites it between mode and charger changes. Direction, to settle once pwrmon has a few days of data:
+  - Write it through `ryzen_smu`'s sysfs files, as an optional adapter: without the module, or with another table version, report it as not managed, like `CpuNotManaged`. *Why not run ryzenadj:* it is a process per change with output to parse, and does far more than needed. *Why not the firmware's `cpu_temp`:* it only applies in custom mode, and starts at 85 °C.
+  - Level-triggered like the rest: read the limit after a mode or source change, on resume and at the resync, and write only when it differs.
+  - Only ever lower the firmware's limit, never raise it.
+  - Open: writing those files allows any SMU command, and systemd can only grant the whole file, so pwrd would lose part of its sandbox. Accept that, or put the write in a separate small service.
+  - Open: the module takes the argument and the command as two writes to shared state, so another program such as ryzenadj can interleave.
+  - Not tested: setting Tctl through the module's files.
+- Bind each (source, profile) pair to custom CPU and GPU power and temperature caps. Investigate first: max-power ignores the firmware-attribute caps (see the firmware model), only custom is known to honor them, and the firmware re-applies its own limits on every mode and charger change (see the firmware model).
 - USB-C wattage tiers in the policy, CPU presets, granular pwrctl commands.
