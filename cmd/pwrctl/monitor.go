@@ -45,7 +45,7 @@ var aspects = []aspect{
 	{[]string{"GpuPowerLevel"}, func(p map[string]dbus.Variant) string {
 		return fmt.Sprintf("dGPU power level: %v", p["GpuPowerLevel"].Value())
 	}},
-	{[]string{"Cpu", "CpuNotManaged"}, func(p map[string]dbus.Variant) string {
+	{[]string{"Cpu", "CpuNotManaged", "MaxTempNotManaged"}, func(p map[string]dbus.Variant) string {
 		return "cpu: " + cpuText(p)
 	}},
 	{[]string{"Override", "OverrideActive"}, func(p map[string]dbus.Variant) string {

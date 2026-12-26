@@ -83,6 +83,9 @@
     <!-- Why pwrd doesn't apply Cpu: the cpufreq driver isn't in a mode it manages (amd-pstate in active mode).
          Empty when it applies them. -->
     <property type="s" name="CpuNotManaged" access="read"/>
+    <!-- Why pwrd doesn't apply Cpu's max_temp: the ryzen_smu module isn't loaded, or its power table isn't one
+         pwrd knows. Empty when it applies it, or when max_temp is "firmware". -->
+    <property type="s" name="MaxTempNotManaged" access="read"/>
     <!-- The override as set, empty when there is none. -->
     <property type="a{sv}" name="Override" access="read"/>
     <!-- False while a hold suspends the override, while the selected profile isn't written yet, or when there is

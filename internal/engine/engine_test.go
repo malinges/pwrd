@@ -425,7 +425,7 @@ func TestCancelledCommands(t *testing.T) {
 
 func TestNewRejectsInvalidConfig(t *testing.T) {
 	r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
-	_, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Writer: r.Writer, Store: r.Store, ConfigText: []byte("version = 9\n")})
+	_, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Temp: r.Temp, Writer: r.Writer, Store: r.Store, ConfigText: []byte("version = 9\n")})
 	if !errors.Is(err, engine.ErrInvalidConfig) {
 		t.Errorf("New = %v", err)
 	}

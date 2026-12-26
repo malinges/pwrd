@@ -202,6 +202,9 @@ func diagnosePwrd(f facts) []finding {
 	} else {
 		add(levelOK, "pwrd applies the CPU settings")
 	}
+	if why := s("MaxTempNotManaged"); why != "" {
+		add(levelFail, "max_temp isn't applied: %s", why)
+	}
 	if e := s("LastError"); e != "" {
 		add(levelWarn, "pwrd's last apply failed and is being retried: %s", e)
 	}

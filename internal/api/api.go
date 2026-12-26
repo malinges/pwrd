@@ -114,6 +114,7 @@ func properties() bus.Interface[engine.Status] {
 		"GpuPowerLevel":              get(func(st engine.Status) any { return uint32(st.Power.GPULevel) }),
 		"Cpu":                        get(func(st engine.Status) any { return patchDict(st.Desired.CPU.Patch()) }),
 		"CpuNotManaged":              get(func(st engine.Status) any { return st.CPUNotManaged }),
+		"MaxTempNotManaged":          get(func(st engine.Status) any { return st.MaxTempNotManaged }),
 		"Override":                   get(func(st engine.Status) any { return patchDict(st.Override) }),
 		"OverrideActive":             get(func(st engine.Status) any { return st.Desired.OverrideApplied }),
 		"Holds":                      get(holdsValue),

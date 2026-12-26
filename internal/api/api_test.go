@@ -102,6 +102,7 @@ func TestStatusProperties(t *testing.T) {
 		"OverrideActive":             false,
 		"LastError":                  "",
 		"CpuNotManaged":              "",
+		"MaxTempNotManaged":          "",
 		"Version":                    Version,
 	} {
 		if got := e.get(name); !reflect.DeepEqual(got, want) {

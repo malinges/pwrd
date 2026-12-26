@@ -28,6 +28,7 @@ type Options struct {
 	Profile Sensor[core.Profile]
 	Power   Sensor[PowerReading]
 	CPU     CPU
+	Temp    TempLimiter
 	Writer  ProfileWriter
 	Store   Store
 
@@ -61,12 +62,17 @@ type Engine struct {
 	revision    string
 	memoryDirty bool
 	lastCPU     core.CPUSettings
+	temp        core.TempLimit
 	// cpuUnmanaged says why the CPU settings aren't applied; nil when they are.
 	cpuUnmanaged error
-	lastErr      error
-	retry        time.Duration
-	retryTimer   *time.Timer
-	debounce     *time.Timer
+	// tempUnmanaged says why the temperature cap isn't applied; nil when it
+	// is, or when there is none.
+	tempUnmanaged error
+	lastErr       error
+	retry         time.Duration
+	retryTimer    *time.Timer
+	// observeTimer fires when the core asked to observe again.
+	observeTimer *time.Timer
 	// released collects holds removed since the last publish.
 	released []core.Released
 }
@@ -76,7 +82,7 @@ type command func(e *Engine)
 // New parses the config and builds an Engine. An invalid config is an
 // ErrInvalidConfig.
 func New(opts Options) (*Engine, error) {
-	if opts.Profile == nil || opts.Power == nil || opts.CPU == nil || opts.Writer == nil || opts.Store == nil {
+	if opts.Profile == nil || opts.Power == nil || opts.CPU == nil || opts.Temp == nil || opts.Writer == nil || opts.Store == nil {
 		return nil, errors.New("engine: missing port")
 	}
 	if opts.Logger == nil {
@@ -133,7 +139,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 
 	e.retryTimer = stoppedTimer()
-	e.debounce = stoppedTimer()
+	e.observeTimer = stoppedTimer()
 	resync := time.NewTicker(Resync)
 	defer resync.Stop()
 
@@ -174,7 +180,7 @@ func (e *Engine) Run(ctx context.Context) error {
 			cmd(e)
 		case <-e.wake:
 			e.reconcile()
-		case <-e.debounce.C:
+		case <-e.observeTimer.C:
 			e.reconcile()
 		case <-e.retryTimer.C:
 			e.reconcile()
@@ -238,7 +244,7 @@ func (e *Engine) reconcile() {
 			"selected", e.s.Selected(), "adapter_watts", e.power.AdapterWatts)
 	}
 	if !eff.WakeAt.IsZero() {
-		e.debounce.Reset(time.Until(eff.WakeAt))
+		e.observeTimer.Reset(time.Until(eff.WakeAt))
 	}
 	e.effects(eff)
 	e.apply()
@@ -274,22 +280,15 @@ func (e *Engine) apply() error {
 	}
 
 	changes, err := e.opts.CPU.Apply(d.CPU)
-	if errors.Is(err, ErrCPUNotManaged) {
-		if e.cpuUnmanaged == nil || e.cpuUnmanaged.Error() != err.Error() {
-			e.log.Warn("CPU settings not applied", "err", err)
-		}
-		e.cpuUnmanaged = err
-	} else {
-		// Managed again, whether or not this apply succeeded.
-		if e.cpuUnmanaged != nil {
-			e.log.Info("CPU settings managed again")
-			e.cpuUnmanaged = nil
-		}
+	if !e.unmanaged("CPU settings", &e.cpuUnmanaged, err, ErrCPUNotManaged) {
 		if err != nil {
 			errs = append(errs, fmt.Errorf("apply CPU settings: %w", err))
 		} else {
 			e.logCPU(d.CPU, changes)
 		}
+	}
+	if err := e.applyTemp(d.CPU.MaxTemp); err != nil {
+		errs = append(errs, fmt.Errorf("apply max_temp: %w", err))
 	}
 
 	if e.memoryDirty {
@@ -308,6 +307,55 @@ func (e *Engine) apply() error {
 	}
 	e.publish()
 	return err
+}
+
+// applyTemp puts the lower of the cap and the firmware's temperature limit in
+// place. It leaves the limit alone while the firmware is rewriting it, and
+// when there is neither a cap nor a limit to restore.
+func (e *Engine) applyTemp(maxTemp core.MaxTemp) error {
+	if !e.s.FirmwareSettled() {
+		return nil
+	}
+	if maxTemp == core.MaxTempFirmware && !e.temp.Lowered() {
+		e.tempUnmanaged = nil
+		return nil
+	}
+	limit, err := e.opts.Temp.Read()
+	if e.unmanaged("CPU temperature cap", &e.tempUnmanaged, err, ErrTempNotManaged) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	e.temp = e.temp.Observe(limit)
+	target := e.temp.Target(maxTemp)
+	if target == limit {
+		return nil
+	}
+	if err := e.opts.Temp.Write(target); err != nil {
+		return err
+	}
+	e.temp = e.temp.Written(target)
+	e.log.Info("CPU temperature limit written", "celsius", target, "from", limit, "max_temp", maxTemp)
+	return nil
+}
+
+// unmanaged reports whether err is sentinel, meaning that what can't be
+// managed, and keeps the reason in why, logging when it changes. Any other
+// err, nil included, means it is managed.
+func (e *Engine) unmanaged(what string, why *error, err, sentinel error) bool {
+	if !errors.Is(err, sentinel) {
+		if *why != nil {
+			e.log.Info(what + " managed again")
+			*why = nil
+		}
+		return false
+	}
+	if *why == nil || (*why).Error() != err.Error() {
+		e.log.Warn(what+" not applied", "err", err)
+	}
+	*why = err
+	return true
 }
 
 func (e *Engine) logCPU(want core.CPUSettings, changes []CPUChange) {

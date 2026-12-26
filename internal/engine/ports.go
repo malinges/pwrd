@@ -106,6 +106,18 @@ type CPU interface {
 	Apply(s core.CPUSettings) ([]CPUChange, error)
 }
 
+// ErrTempNotManaged is returned by TempLimiter.Read when the CPU's temperature
+// limit can't be reached: no driver, or hardware it isn't known for.
+var ErrTempNotManaged = errors.New("CPU temperature limit not available")
+
+// TempLimiter reads and writes the temperature limit the CPU runs under, in
+// °C. The firmware writes the same limit.
+type TempLimiter interface {
+	Read() (uint32, error)
+	// Write returns nil only once the new limit is seen in place.
+	Write(celsius uint32) error
+}
+
 // ProfileWriter writes the platform profile file.
 type ProfileWriter interface {
 	Write(p core.Profile) error

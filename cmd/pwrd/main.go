@@ -79,6 +79,7 @@ func run(ctx context.Context, log *slog.Logger, opts options) error {
 		Profile:    profile,
 		Power:      &power.Source{Root: opts.root, Log: log},
 		CPU:        sysfs.CPU{Root: root},
+		Temp:       sysfs.TempLimit{Root: root},
 		Writer:     profile,
 		Store:      st,
 		ConfigText: configText,

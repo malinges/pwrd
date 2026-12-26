@@ -183,11 +183,70 @@ func (c *CPU) SetErr(err error) {
 	c.mu.Unlock()
 }
 
+// FirmwareTemp is the temperature limit the firmware sets.
+const FirmwareTemp = 100
+
+// Temp is a fake engine.TempLimiter.
+type Temp struct {
+	mu       sync.Mutex
+	limit    uint32
+	readErr  error
+	writeErr error
+	reads    int
+}
+
+func (l *Temp) Read() (uint32, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.reads++
+	return l.limit, l.readErr
+}
+
+func (l *Temp) Write(celsius uint32) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.writeErr != nil {
+		return l.writeErr
+	}
+	l.limit = celsius
+	return nil
+}
+
+// Set replaces the limit, as the firmware or another program would.
+func (l *Temp) Set(celsius uint32) {
+	l.mu.Lock()
+	l.limit = celsius
+	l.mu.Unlock()
+}
+
+// Get returns the limit.
+func (l *Temp) Get() uint32 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.limit
+}
+
+// SetErrs makes reads and writes fail (nil to stop).
+func (l *Temp) SetErrs(read, write error) {
+	l.mu.Lock()
+	l.readErr, l.writeErr = read, write
+	l.mu.Unlock()
+}
+
+// Reads counts the reads so far.
+func (l *Temp) Reads() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.reads
+}
+
 // Writer is a fake engine.ProfileWriter that writes into the profile
-// sensor, which notifies as sysfs does.
+// sensor, which notifies as sysfs does. As on the hardware, the firmware has
+// reset the temperature limit by the time a write returns.
 type Writer struct {
 	mu     sync.Mutex
 	target *Sensor[core.Profile]
+	temp   *Temp
 	err    error
 	writes int
 }
@@ -202,6 +261,7 @@ func (w *Writer) Write(p core.Profile) error {
 	if err != nil {
 		return err
 	}
+	w.temp.Set(FirmwareTemp)
 	w.target.Set(p)
 	return nil
 }
@@ -316,6 +376,7 @@ type Rig struct {
 	Profile *Sensor[core.Profile]
 	Power   *Sensor[engine.PowerReading]
 	CPU     *CPU
+	Temp    *Temp
 	Writer  *Writer
 	Store   *Store
 	Log     *Log
@@ -331,11 +392,11 @@ type Rig struct {
 func New(t testing.TB, p core.Profile, src core.Source, mem core.Memory) *Rig {
 	t.Helper()
 	ev := &EventLog{}
-	r := &Rig{T: t, Events: ev, CPU: &CPU{}, Store: &Store{file: []byte(ConfigText)}, Log: &Log{}}
+	r := &Rig{T: t, Events: ev, CPU: &CPU{}, Temp: &Temp{limit: FirmwareTemp}, Store: &Store{file: []byte(ConfigText)}, Log: &Log{}}
 	r.Profile = &Sensor[core.Profile]{v: p, events: ev, name: "profile"}
 	r.Power = &Sensor[engine.PowerReading]{v: EC(src), events: ev, name: "power"}
-	r.Writer = &Writer{target: r.Profile}
-	e, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Writer: r.Writer, Store: r.Store,
+	r.Writer = &Writer{target: r.Profile, temp: r.Temp}
+	e, err := engine.New(engine.Options{Profile: r.Profile, Power: r.Power, CPU: r.CPU, Temp: r.Temp, Writer: r.Writer, Store: r.Store,
 		ConfigText: []byte(ConfigText), Memory: mem, Logger: slog.New(slog.NewTextHandler(r.Log, nil))})
 	if err != nil {
 		t.Fatal(err)

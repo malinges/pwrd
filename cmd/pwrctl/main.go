@@ -241,6 +241,9 @@ func cpuText(props map[string]dbus.Variant) string {
 	if why := apiclient.Prop[string](props, "CpuNotManaged"); why != "" {
 		cpu += " (not applied: " + why + ")"
 	}
+	if why := apiclient.Prop[string](props, "MaxTempNotManaged"); why != "" {
+		cpu += " (max_temp not applied: " + why + ")"
+	}
 	return cpu
 }
 

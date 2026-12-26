@@ -32,6 +32,9 @@ type Status struct {
 	// CPUNotManaged says why the CPU settings aren't applied (the cpufreq
 	// driver isn't in a mode pwrd manages), empty when they are.
 	CPUNotManaged string
+	// MaxTempNotManaged says why the temperature cap isn't applied, empty
+	// when it is or when there is none.
+	MaxTempNotManaged string
 }
 
 // Feed delivers status to one consumer without ever blocking the engine:
@@ -91,6 +94,9 @@ func (e *Engine) status() Status {
 	}
 	if e.cpuUnmanaged != nil {
 		st.CPUNotManaged = e.cpuUnmanaged.Error()
+	}
+	if e.tempUnmanaged != nil {
+		st.MaxTempNotManaged = e.tempUnmanaged.Error()
 	}
 	return st
 }

@@ -250,10 +250,11 @@ func TestStatusDegraded(t *testing.T) {
 	}
 	props["PowerSource"], props["ChargerRefused"] = dbus.MakeVariant("battery"), dbus.MakeVariant(true)
 	props["CpuNotManaged"] = dbus.MakeVariant(`amd-pstate status is "passive"`)
+	props["MaxTempNotManaged"] = dbus.MakeVariant("ryzen_smu isn't loaded")
 	var out strings.Builder
 	writeStatus(&out, props)
 	for _, want := range []string{"source:    battery, charger refused as too weak (detected by ec)",
-		`max_freq=max max_temp=firmware (not applied: amd-pstate status is "passive")`} {
+		`max_freq=max max_temp=firmware (not applied: amd-pstate status is "passive") (max_temp not applied: ryzen_smu isn't loaded)`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())
 		}
