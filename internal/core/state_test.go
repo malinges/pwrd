@@ -16,8 +16,8 @@ func at(sec float64) time.Time { return t0.Add(time.Duration(sec * float64(time.
 func settle(t *testing.T, s State, obs Observation, start float64) State {
 	t.Helper()
 	s, eff := s.Observe(obs, at(start))
-	if !eff.WakeAt.IsZero() {
-		s, _ = s.Observe(obs, eff.WakeAt)
+	for !eff.WakeAt.IsZero() {
+		s, eff = s.Observe(obs, eff.WakeAt)
 	}
 	if s.Source() != obs.Source {
 		t.Fatalf("source %s did not settle", obs.Source)
@@ -92,6 +92,52 @@ func TestDebounce(t *testing.T) {
 	s, _ = s.Observe(Observation{Profile: Balanced, Source: USBC}, at(5.95))
 	if s.Source() != USBC {
 		t.Fatalf("source = %s, want usb-c", s.Source())
+	}
+}
+
+// The firmware rewrites its limits after an Fn+Q press, later than pwrd hears
+// of the press, and after a charger change.
+func TestFirmwareSettled(t *testing.T) {
+	type step struct {
+		sec     float64
+		obs     Observation
+		settled bool
+		wake    float64 // 0 for none
+	}
+	bal, low := Observation{Profile: Balanced, Source: SlimTip}, Observation{Profile: LowPower, Source: SlimTip}
+	lowBat := Observation{Profile: LowPower, Source: Battery}
+	balBat := Observation{Profile: Balanced, Source: Battery}
+	for name, steps := range map[string][]step{
+		"Fn+Q":                            {{0, low, false, 1}, {0.5, low, false, 1}, {1, low, true, 0}},
+		"Fn+Q twice":                      {{0, low, false, 1}, {0.5, bal, false, 1.5}, {1, bal, false, 1.5}, {1.5, bal, true, 0}},
+		"charger":                         {{0, balBat, false, 2}, {2, balBat, true, 0}},
+		"Fn+Q in the debounce":            {{0, balBat, false, 2}, {0.5, lowBat, false, 1.5}, {1.5, lowBat, false, 2}, {2, lowBat, true, 0}},
+		"Fn+Q at the end of the debounce": {{0, balBat, false, 2}, {1.5, lowBat, false, 2}, {2, lowBat, false, 2.5}, {2.5, lowBat, true, 0}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := Start(ppdConfig(), Memory{}, bal)
+			if !s.FirmwareSettled() {
+				t.Fatal("not settled at startup")
+			}
+			for _, st := range steps {
+				var eff Effects
+				s, eff = s.Observe(st.obs, at(st.sec))
+				var wake time.Time
+				if st.wake != 0 {
+					wake = at(st.wake)
+				}
+				if s.FirmwareSettled() != st.settled || !eff.WakeAt.Equal(wake) {
+					t.Fatalf("at %v s: settled %v, wake %v; want %v, %v", st.sec, s.FirmwareSettled(), eff.WakeAt, st.settled, wake)
+				}
+			}
+		})
+	}
+	// pwrd's own write needs no wait: the firmware is done when it returns.
+	s := Start(ppdConfig(), Memory{}, bal)
+	s, _, _ = s.SetProfile(LowPower, Caller{})
+	s = s.ProfileWritten(LowPower)
+	if s, eff := s.Observe(low, at(0)); !s.FirmwareSettled() || !eff.WakeAt.IsZero() {
+		t.Error("waiting after pwrd's own write")
 	}
 }
 

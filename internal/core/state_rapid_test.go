@@ -198,6 +198,13 @@ func (m *machine) observe(t *rapid.T, obs Observation, step time.Duration) {
 	if !eff.WakeAt.IsZero() && !eff.WakeAt.After(m.now) {
 		t.Fatalf("WakeAt %v not after now %v", eff.WakeAt, m.now)
 	}
+	// Never left waiting without a wake-up to end it.
+	if s.FirmwareSettled() != eff.WakeAt.IsZero() {
+		t.Fatalf("settled %v, WakeAt %v", s.FirmwareSettled(), eff.WakeAt)
+	}
+	if obs.Profile != before.Written() && s.FirmwareSettled() {
+		t.Fatal("settled at once after a profile change pwrd didn't make")
+	}
 	m.s = s
 }
 

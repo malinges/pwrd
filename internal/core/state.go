@@ -15,6 +15,11 @@ import (
 // bring both signals up.
 const SourceDebounce = 2 * time.Second
 
+// FirmwareReset is how long the firmware gets to rewrite its limits after a
+// profile change pwrd didn't make. pwrd hears of an Fn+Q press about 30 ms
+// before that rewrite, which takes about 40 ms.
+const FirmwareReset = time.Second
+
 // Observation is one reading of the inputs.
 type Observation struct {
 	// Profile is the platform profile file's value: the selected mode.
@@ -52,7 +57,8 @@ type Effects struct {
 	// to changed and it no longer validates.
 	OverrideDropped error
 	// WakeAt, when not zero, is when Observe must run again even without an
-	// event, to commit a pending source change.
+	// event, to commit a pending source change or once the firmware has
+	// rewritten its limits.
 	WakeAt time.Time
 }
 
@@ -95,6 +101,9 @@ type State struct {
 	source  Source
 	refused bool
 	pending *pending
+	// resetEnd is when the firmware is done rewriting its limits after a
+	// profile change pwrd didn't make; zero when it is.
+	resetEnd time.Time
 
 	holds      map[Cookie]Hold
 	lastCookie Cookie
@@ -128,7 +137,8 @@ func Start(cfg Config, mem Memory, obs Observation) State {
 // A profile file value other than the one pwrd knows is a manual change (the
 // firmware never writes the file): it becomes the selection, releases every
 // hold and clears the override. It is folded in after the power reading,
-// which says what source the choice was made on.
+// which says what source the choice was made on. The firmware then rewrites
+// its limits, so Observe must run again FirmwareReset later.
 func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	var wakeAt time.Time
 	switch reading := obs.power(); {
@@ -156,6 +166,12 @@ func (s State) Observe(obs Observation, now time.Time) (State, Effects) {
 	if obs.Profile != s.written {
 		s.written = obs.Profile
 		s, eff = s.manual(obs.Profile, Cause{Kind: CauseExternal})
+		s.resetEnd = now.Add(FirmwareReset)
+	}
+	if !now.Before(s.resetEnd) {
+		s.resetEnd = time.Time{}
+	} else if wakeAt.IsZero() || s.resetEnd.Before(wakeAt) {
+		wakeAt = s.resetEnd
 	}
 	eff.WakeAt = wakeAt
 	return s, eff
@@ -346,6 +362,11 @@ func (s State) Desired() Desired {
 	}
 	return d
 }
+
+// FirmwareSettled reports whether the firmware is done rewriting its limits,
+// as it does on every profile and charger change. Until then a limit may
+// still be reset after it is read, and writing one could collide.
+func (s State) FirmwareSettled() bool { return s.pending == nil && s.resetEnd.IsZero() }
 
 // Accessors for status reporting.
 
