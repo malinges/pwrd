@@ -111,10 +111,10 @@ func TestFirmwareSettled(t *testing.T) {
 	for name, steps := range map[string][]step{
 		"Fn+Q":                 {{0, low, false, 1}, {0.5, low, false, 1}, {1, low, true, 0}},
 		"Fn+Q twice":           {{0, low, false, 1}, {0.5, bal, false, 1.5}, {1, bal, false, 1.5}, {1.5, bal, true, 0}},
-		"charger":              {{0, balBat, false, 2}, {2, balBat, false, 3}, {3, balBat, true, 0}},
-		"charger back at once": {{0, balBat, false, 2}, {1, bal, false, 4}, {3, bal, false, 4}, {4, bal, true, 0}},
-		"charger, then Fn+Q":   {{0, balBat, false, 2}, {1.5, lowBat, false, 2}, {2, lowBat, false, 3}, {3, lowBat, true, 0}},
-		"Fn+Q after a charger": {{0, balBat, false, 2}, {2, balBat, false, 3}, {2.5, lowBat, false, 3.5}, {3.5, lowBat, true, 0}},
+		"charger":              {{0, balBat, false, 2}, {2, balBat, false, 4}, {4, balBat, true, 0}},
+		"charger back at once": {{0, balBat, false, 2}, {1, bal, false, 5}, {4, bal, false, 5}, {5, bal, true, 0}},
+		"charger, then Fn+Q":   {{0, balBat, false, 2}, {1.5, lowBat, false, 2}, {2, lowBat, false, 4}, {4, lowBat, true, 0}},
+		"Fn+Q after a charger": {{0, balBat, false, 2}, {2, balBat, false, 4}, {3.5, lowBat, false, 4.5}, {4.5, lowBat, true, 0}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := Start(ppdConfig(), Memory{}, bal)

@@ -17,10 +17,10 @@ const SourceDebounce = 2 * time.Second
 
 // How long the firmware gets to rewrite its limits after a change pwrd didn't
 // make. pwrd hears of an Fn+Q press about 30 ms before the rewrite, which takes
-// about 40 ms. After a slim-tip plug-in the last one comes about 2.5 s later.
+// about 40 ms. After a slim-tip plug-in the last one can come 3 s later.
 const (
 	ProfileReset = time.Second
-	ChargerReset = 3 * time.Second
+	ChargerReset = 4 * time.Second
 )
 
 // Observation is one reading of the inputs.
