@@ -317,7 +317,7 @@ func (e *Engine) applyTemp(maxTemp core.MaxTemp) error {
 	if !e.s.FirmwareSettled() {
 		return nil
 	}
-	if maxTemp == core.MaxTempFirmware && !e.temp.Lowered() {
+	if maxTemp == core.MaxFirmware && !e.temp.Lowered() {
 		e.tempUnmanaged = nil
 		return nil
 	}

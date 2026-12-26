@@ -7,12 +7,12 @@ import (
 	"strconv"
 )
 
-// MaxTemp is a CPU temperature cap: none, which leaves the firmware's own
-// limit alone, or one in °C. The zero value is no cap.
+// MaxTemp is a maximum CPU temperature: the firmware's own limit, or a cap in
+// °C. The zero value is the firmware's limit.
 type MaxTemp struct{ celsius uint32 }
 
-// MaxTempFirmware leaves the firmware's limit alone.
-var MaxTempFirmware = MaxTemp{}
+// MaxFirmware is the firmware's limit, whatever it is.
+var MaxFirmware = MaxTemp{}
 
 // minMaxTemp catches typos such as 6 for 60. The hardware accepts less, but
 // that is around the idle temperature, where it only slows the CPU.
@@ -26,24 +26,24 @@ func MaxCelsius(celsius uint32) (MaxTemp, error) {
 	return MaxTemp{celsius: celsius}, nil
 }
 
-// Celsius returns the cap, and false for none.
+// Celsius returns the cap, and false for the firmware's limit.
 func (m MaxTemp) Celsius() (uint32, bool) { return m.celsius, m.celsius != 0 }
 
 func (m MaxTemp) String() string {
 	if m.celsius == 0 {
-		return "firmware"
+		return "max"
 	}
 	return strconv.FormatUint(uint64(m.celsius), 10)
 }
 
-// ParseMaxTemp parses "firmware" or a decimal °C value.
+// ParseMaxTemp parses "max" or a decimal °C value.
 func ParseMaxTemp(s string) (MaxTemp, error) {
-	if s == "firmware" {
-		return MaxTempFirmware, nil
+	if s == "max" {
+		return MaxFirmware, nil
 	}
 	n, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
-		return MaxTemp{}, fmt.Errorf("max_temp %q: want \"firmware\" or a temperature in °C", s)
+		return MaxTemp{}, fmt.Errorf("max_temp %q: want \"max\" or a temperature in °C", s)
 	}
 	return MaxCelsius(uint32(n))
 }

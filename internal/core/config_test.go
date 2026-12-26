@@ -85,7 +85,7 @@ func ppdTables() map[TableKey]CPUPatch {
 	return map[TableKey]CPUPatch{
 		key(DefaultProfile, DefaultSource): {
 			Governor: new(GovernorPerformance), EPP: new(EPPPerformance), Boost: new(true),
-			MinFreq: new(MinLowestNonlinear), MaxFreq: new(MaxHardware), MaxTemp: new(MaxTempFirmware),
+			MinFreq: new(MinLowestNonlinear), MaxFreq: new(MaxHardware), MaxTemp: new(MaxFirmware),
 		},
 		key(ForProfile(LowPower), DefaultSource): {Governor: new(Powersave), EPP: new(EPPPower), Boost: new(false), MinFreq: new(MinLowest)},
 		key(ForProfile(Balanced), DefaultSource): {Governor: new(Powersave), EPP: new(EPPBalancePerformance)},
@@ -132,7 +132,7 @@ func TestPrecedence(t *testing.T) {
 	tables := ppdTables()
 	tables[key(DefaultProfile, DefaultSource)] = CPUPatch{
 		Governor: new(GovernorPerformance), EPP: new(EPPPerformance), Boost: new(true),
-		MinFreq: new(MinLowestNonlinear), MaxFreq: new(mf(4_000_000)), MaxTemp: new(MaxTempFirmware),
+		MinFreq: new(MinLowestNonlinear), MaxFreq: new(mf(4_000_000)), MaxTemp: new(MaxFirmware),
 	}
 	tables[key(DefaultProfile, OnBattery)] = CPUPatch{Boost: new(false), MaxTemp: new(cool)}
 	tables[key(DefaultProfile, OnCharger)] = CPUPatch{MinFreq: new(MinLowest)}
@@ -165,14 +165,14 @@ func TestPrecedence(t *testing.T) {
 			},
 		}},
 		{Balanced, USBC, Resolved{
-			CPU: CPUSettings{Powersave, EPPPower, true, MinLowest, mf(4_500_000), MaxTempFirmware},
+			CPU: CPUSettings{Powersave, EPPPower, true, MinLowest, mf(4_500_000), MaxFirmware},
 			Origins: Origins{
 				Governor: key(bal, DefaultSource), EPP: key(bal, OnUSBC), Boost: def,
 				MinFreq: key(DefaultProfile, OnCharger), MaxFreq: key(bal, DefaultSource), MaxTemp: def,
 			},
 		}},
 		{Performance, SlimTip, Resolved{
-			CPU:     CPUSettings{GovernorPerformance, EPPPerformance, true, MinLowest, mf(4_000_000), MaxTempFirmware},
+			CPU:     CPUSettings{GovernorPerformance, EPPPerformance, true, MinLowest, mf(4_000_000), MaxFirmware},
 			Origins: Origins{Governor: def, EPP: def, Boost: def, MinFreq: key(DefaultProfile, OnCharger), MaxFreq: def, MaxTemp: def},
 		}},
 	}
@@ -184,7 +184,7 @@ func TestPrecedence(t *testing.T) {
 
 	// With battery_aware off every source table is skipped.
 	c.BatteryAware = false
-	want := CPUSettings{Powersave, EPPBalancePerformance, true, MinLowestNonlinear, mf(4_500_000), MaxTempFirmware}
+	want := CPUSettings{Powersave, EPPBalancePerformance, true, MinLowestNonlinear, mf(4_500_000), MaxFirmware}
 	for _, s := range Sources {
 		if got := c.CPU(Balanced, s); got != want {
 			t.Errorf("battery_aware off, balanced on %s = %+v, want %+v", s, got, want)
@@ -194,7 +194,7 @@ func TestPrecedence(t *testing.T) {
 
 // A complete default table alone is a config, and holds everywhere.
 func TestDefaultAlone(t *testing.T) {
-	want := CPUSettings{Powersave, EPPPower, true, MinLowest, MaxHardware, MaxTempFirmware}
+	want := CPUSettings{Powersave, EPPPower, true, MinLowest, MaxHardware, MaxFirmware}
 	c, err := NewConfig(true, true, map[TableKey]CPUPatch{
 		key(DefaultProfile, DefaultSource): {Governor: &want.Governor, EPP: &want.EPP, Boost: &want.Boost, MinFreq: &want.MinFreq, MaxFreq: &want.MaxFreq, MaxTemp: &want.MaxTemp},
 	})

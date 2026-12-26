@@ -116,7 +116,7 @@ A cap above the hardware maximum is the maximum; one below the minimum
 frequency is that minimum.
 .TP
 .B max_temp
-.B """firmware"""
+.B """max"""
 (the firmware's own limit) or a cap in whole °C, at least 50, such as
 .BR 65 .
 The CPU slows down to stay under it, as it does under the firmware's limit. A
@@ -190,7 +190,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
-max_temp = "firmware"
+max_temp = "max"
 
 [profiles.low-power]
 governor = "powersave"

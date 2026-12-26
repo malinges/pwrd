@@ -31,7 +31,7 @@ remember_profile = true
 #   boost     true or false
 #   min_freq  "lowest" (cpuinfo_min_freq) or "lowest_nonlinear"
 #   max_freq  "max" (cpuinfo_max_freq) or a cap in kHz, such as 4500000
-#   max_temp  "firmware" (the firmware's own limit) or a lower CPU temperature
+#   max_temp  "max" (the firmware's own limit) or a lower CPU temperature
 #             cap in °C, such as 65; needs the ryzen_smu module
 #
 # A setting comes from the first table that sets it: the closer source first
@@ -46,7 +46,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
-max_temp = "firmware"
+max_temp = "max"
 
 [profiles.low-power]
 governor = "powersave"

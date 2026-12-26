@@ -16,8 +16,8 @@ import (
 )
 
 // capConfig caps every profile at 65 °C but performance, which is uncapped.
-var capConfig = strings.Replace(enginetest.ConfigText, `max_temp = "firmware"`, "max_temp = 65", 1) +
-	"[profiles.performance]\nmax_temp = \"firmware\"\n"
+var capConfig = strings.Replace(enginetest.ConfigText, `max_temp = "max"`, "max_temp = 65", 1) +
+	"[profiles.performance]\nmax_temp = \"max\"\n"
 
 // setConfig replaces the config through the API.
 func setConfig(t *testing.T, r *enginetest.Rig, text string) error {
@@ -68,7 +68,7 @@ func TestMaxTemp(t *testing.T) {
 }
 
 // Without a cap, pwrd never touches the SMU.
-func TestMaxTempFirmwareLeavesTheLimitAlone(t *testing.T) {
+func TestNoMaxTempLeavesTheLimitAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
 		r.Temp.Set(80) // set by someone else
