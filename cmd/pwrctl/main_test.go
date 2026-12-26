@@ -253,7 +253,7 @@ func TestStatusDegraded(t *testing.T) {
 	var out strings.Builder
 	writeStatus(&out, props)
 	for _, want := range []string{"source:    battery, charger refused as too weak (detected by ec)",
-		`max_freq=max (not applied: amd-pstate status is "passive")`} {
+		`max_freq=max max_temp=firmware (not applied: amd-pstate status is "passive")`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status lacks %q:\n%s", want, out.String())
 		}

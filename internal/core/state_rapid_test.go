@@ -35,6 +35,9 @@ func genPatch(t *rapid.T, complete bool) CPUPatch {
 	if set("setMax") {
 		p.MaxFreq = new(rapid.SampledFrom([]MaxFreq{MaxHardware, {khz: 3_000_000}, {khz: 4_500_000}}).Draw(t, "max"))
 	}
+	if set("setTemp") {
+		p.MaxTemp = new(rapid.SampledFrom([]MaxTemp{MaxTempFirmware, {celsius: 65}, {celsius: 80}}).Draw(t, "temp"))
+	}
 	return p
 }
 

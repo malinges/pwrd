@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -62,6 +63,7 @@ type patchDTO struct {
 	Boost    *bool   `toml:"boost"`
 	MinFreq  *string `toml:"min_freq"`
 	MaxFreq  any     `toml:"max_freq"`
+	MaxTemp  any     `toml:"max_temp"`
 }
 
 // Parse decodes and validates pwrd.toml. Every key is required except the
@@ -125,7 +127,7 @@ func (d *tableDTO) tables() []sourceTable {
 }
 
 func (d patchDTO) isEmpty() bool {
-	return d.Governor == nil && d.EPP == nil && d.Boost == nil && d.MinFreq == nil && d.MaxFreq == nil
+	return d.Governor == nil && d.EPP == nil && d.Boost == nil && d.MinFreq == nil && d.MaxFreq == nil && d.MaxTemp == nil
 }
 
 func (d patchDTO) toCore() (core.CPUPatch, error) {
@@ -151,28 +153,35 @@ func (d patchDTO) toCore() (core.CPUPatch, error) {
 		p.MinFreq = &v
 	}
 	if d.MaxFreq != nil {
-		v, err := parseMaxFreq(d.MaxFreq)
+		v, err := parseCap("max_freq", d.MaxFreq, "max", "kHz", core.MaxKHz)
 		errs = append(errs, err)
 		p.MaxFreq = &v
+	}
+	if d.MaxTemp != nil {
+		v, err := parseCap("max_temp", d.MaxTemp, "firmware", "°C", core.MaxCelsius)
+		errs = append(errs, err)
+		p.MaxTemp = &v
 	}
 	return p, errors.Join(errs...)
 }
 
-// parseMaxFreq accepts "max" or an integer kHz value.
-func parseMaxFreq(v any) (core.MaxFreq, error) {
+// parseCap accepts none, the word for no cap and T's zero value, or an integer
+// in unit.
+func parseCap[T any](key string, v any, none, unit string, limit func(uint32) (T, error)) (T, error) {
+	var zero T
 	switch v := v.(type) {
 	case string:
-		if v != "max" {
-			return core.MaxFreq{}, fmt.Errorf("max_freq %q: want \"max\" or an integer in kHz", v)
+		if v != none {
+			return zero, fmt.Errorf("%s %q: want %q or an integer in %s", key, v, none, unit)
 		}
-		return core.MaxHardware, nil
+		return zero, nil
 	case int64:
-		if v <= 0 || v > 1<<32-1 {
-			return core.MaxFreq{}, fmt.Errorf("max_freq %d: out of range", v)
+		if v <= 0 || v > math.MaxUint32 {
+			return zero, fmt.Errorf("%s %d: out of range", key, v)
 		}
-		return core.MaxKHz(uint32(v))
+		return limit(uint32(v))
 	default:
-		return core.MaxFreq{}, fmt.Errorf("max_freq: want \"max\" or an integer in kHz, got %T", v)
+		return zero, fmt.Errorf("%s: want %q or an integer in %s, got %T", key, none, unit, v)
 	}
 }
 
@@ -201,7 +210,7 @@ func writePatch(b *strings.Builder, p core.CPUPatch) {
 }
 
 // settingLines renders each setting p sets as a "key = value" line, in the
-// order governor, epp, boost, min_freq, max_freq.
+// order governor, epp, boost, min_freq, max_freq, max_temp.
 func settingLines(p core.CPUPatch) []string {
 	var out []string
 	if p.Governor != nil {
@@ -221,6 +230,13 @@ func settingLines(p core.CPUPatch) []string {
 			out = append(out, fmt.Sprintf("max_freq = %d", khz))
 		} else {
 			out = append(out, `max_freq = "max"`)
+		}
+	}
+	if p.MaxTemp != nil {
+		if c, ok := p.MaxTemp.Celsius(); ok {
+			out = append(out, fmt.Sprintf("max_temp = %d", c))
+		} else {
+			out = append(out, `max_temp = "firmware"`)
 		}
 	}
 	return out
@@ -251,7 +267,7 @@ func FormatResolved(c core.Config) []byte {
 			}
 			o := r.Origins
 			lines := settingLines(r.CPU.Patch())
-			for i, origin := range []core.TableKey{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq} {
+			for i, origin := range []core.TableKey{o.Governor, o.EPP, o.Boost, o.MinFreq, o.MaxFreq, o.MaxTemp} {
 				fmt.Fprintf(&b, "%-30s # from %s\n", lines[i], origin)
 			}
 			if !c.BatteryAware {

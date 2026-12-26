@@ -30,6 +30,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
+max_temp = "firmware"
 
 [profiles.low-power]
 governor = "powersave"

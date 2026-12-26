@@ -111,7 +111,8 @@ func ParseMaxFreq(s string) (MaxFreq, error) {
 	return MaxKHz(uint32(n))
 }
 
-// CPUSettings is the full set of CPU settings pwrd applies to every policy.
+// CPUSettings is the full set of CPU settings pwrd applies: MaxTemp to the
+// whole CPU, the others to every cpufreq policy.
 // Config and CPUPatch.Apply yield valid ones; the zero value is invalid.
 type CPUSettings struct {
 	Governor Governor
@@ -119,6 +120,7 @@ type CPUSettings struct {
 	Boost    bool
 	MinFreq  MinFreq
 	MaxFreq  MaxFreq
+	MaxTemp  MaxTemp
 }
 
 // ErrGovernorEPP is returned for the performance governor with an EPP other
@@ -138,7 +140,7 @@ func (c CPUSettings) Validate() error {
 
 // Patch returns the patch that sets every setting to c's.
 func (c CPUSettings) Patch() CPUPatch {
-	return CPUPatch{Governor: &c.Governor, EPP: &c.EPP, Boost: &c.Boost, MinFreq: &c.MinFreq, MaxFreq: &c.MaxFreq}
+	return CPUPatch{Governor: &c.Governor, EPP: &c.EPP, Boost: &c.Boost, MinFreq: &c.MinFreq, MaxFreq: &c.MaxFreq, MaxTemp: &c.MaxTemp}
 }
 
 func (c CPUSettings) String() string { return c.Patch().String() }
@@ -151,11 +153,12 @@ type CPUPatch struct {
 	Boost    *bool
 	MinFreq  *MinFreq
 	MaxFreq  *MaxFreq
+	MaxTemp  *MaxTemp
 }
 
 // IsEmpty reports whether the patch changes nothing.
 func (p CPUPatch) IsEmpty() bool {
-	return p.Governor == nil && p.EPP == nil && p.Boost == nil && p.MinFreq == nil && p.MaxFreq == nil
+	return p.Governor == nil && p.EPP == nil && p.Boost == nil && p.MinFreq == nil && p.MaxFreq == nil && p.MaxTemp == nil
 }
 
 // String lists the settings p sets, as "epp=power boost=false".
@@ -176,6 +179,9 @@ func (p CPUPatch) String() string {
 	if p.MaxFreq != nil {
 		out = append(out, "max_freq="+p.MaxFreq.String())
 	}
+	if p.MaxTemp != nil {
+		out = append(out, "max_temp="+p.MaxTemp.String())
+	}
 	return strings.Join(out, " ")
 }
 
@@ -188,6 +194,7 @@ func (p CPUPatch) missing() []string {
 	}{
 		{"governor", p.Governor == nil}, {"epp", p.EPP == nil}, {"boost", p.Boost == nil},
 		{"min_freq", p.MinFreq == nil}, {"max_freq", p.MaxFreq == nil},
+		{"max_temp", p.MaxTemp == nil},
 	} {
 		if f.unset {
 			out = append(out, f.name)
@@ -198,7 +205,7 @@ func (p CPUPatch) missing() []string {
 
 // clone returns a copy that shares no memory with p.
 func (p CPUPatch) clone() CPUPatch {
-	return CPUPatch{Governor: clonePtr(p.Governor), EPP: clonePtr(p.EPP), Boost: clonePtr(p.Boost), MinFreq: clonePtr(p.MinFreq), MaxFreq: clonePtr(p.MaxFreq)}
+	return CPUPatch{Governor: clonePtr(p.Governor), EPP: clonePtr(p.EPP), Boost: clonePtr(p.Boost), MinFreq: clonePtr(p.MinFreq), MaxFreq: clonePtr(p.MaxFreq), MaxTemp: clonePtr(p.MaxTemp)}
 }
 
 func clonePtr[T any](v *T) *T {
@@ -226,6 +233,9 @@ func (p CPUPatch) Apply(base CPUSettings) (CPUSettings, error) {
 	}
 	if p.MaxFreq != nil {
 		out.MaxFreq = *p.MaxFreq
+	}
+	if p.MaxTemp != nil {
+		out.MaxTemp = *p.MaxTemp
 	}
 	return out, out.Validate()
 }

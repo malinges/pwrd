@@ -150,7 +150,7 @@ func TestSetProfileNotApplied(t *testing.T) {
 func TestOverride(t *testing.T) {
 	e := setup(t, core.Balanced, core.SlimTip)
 	sigs := bustest.Signals(t, e.client)
-	o := map[string]dbus.Variant{"boost": dbus.MakeVariant(false), "max_freq": dbus.MakeVariant("3000000")}
+	o := map[string]dbus.Variant{"boost": dbus.MakeVariant(false), "max_freq": dbus.MakeVariant("3000000"), "max_temp": dbus.MakeVariant("65")}
 	if err := e.call("SetOverride", o).Err; err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +186,7 @@ func TestOverrideErrors(t *testing.T) {
 		"wrong type":    {"boost": dbus.MakeVariant("yes")},
 		"unknown value": {"epp": dbus.MakeVariant("fast")},
 		"bad max":       {"max_freq": dbus.MakeVariant(uint32(3000000))},
+		"low temp":      {"max_temp": dbus.MakeVariant("6")},
 	} {
 		if err := e.call("SetOverride", o).Err; err == nil {
 			t.Errorf("%s: accepted", name)

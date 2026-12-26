@@ -342,6 +342,7 @@ epp = "balance_performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = 4000000
+max_temp = "firmware"
 [profiles.default.charger]
 boost = false
 [profiles.balanced.battery]

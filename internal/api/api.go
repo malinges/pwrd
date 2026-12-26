@@ -170,6 +170,9 @@ func patchDict(p core.CPUPatch) map[string]dbus.Variant {
 	if p.MaxFreq != nil {
 		out["max_freq"] = dbus.MakeVariant(p.MaxFreq.String())
 	}
+	if p.MaxTemp != nil {
+		out["max_temp"] = dbus.MakeVariant(p.MaxTemp.String())
+	}
 	return out
 }
 
@@ -190,6 +193,8 @@ func parsePatch(d map[string]dbus.Variant) (core.CPUPatch, error) {
 			p.MinFreq, err = parseString(v, key, core.ParseMinFreq)
 		case "max_freq":
 			p.MaxFreq, err = parseString(v, key, core.ParseMaxFreq)
+		case "max_temp":
+			p.MaxTemp, err = parseString(v, key, core.ParseMaxTemp)
 		case "boost":
 			b, ok := v.Value().(bool)
 			if !ok {

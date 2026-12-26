@@ -62,7 +62,7 @@ or
 .BR custom .
 .TP
 .B [profiles.default]
-for every profile. It must set all five settings, so that every profile on
+for every profile. It must set every setting, so that every profile on
 every power source has them all.
 .TP
 .BI [profiles. profile .battery] ", " [profiles.default.battery]
@@ -114,6 +114,22 @@ or
 .BR 4500000 .
 A cap above the hardware maximum is the maximum; one below the minimum
 frequency is that minimum.
+.TP
+.B max_temp
+.B """firmware"""
+(the firmware's own limit) or a cap in whole °C, at least 50, such as
+.BR 65 .
+The CPU slows down to stay under it, as it does under the firmware's limit. A
+cap above that limit has no effect. One near the idle temperature (52 to 59 °C
+on the Legion Pro 5 16ADR10) slows the CPU all the time.
+.IP
+A cap needs the
+.B ryzen_smu
+kernel module and a CPU whose power table pwrd knows (version 0x540208).
+Without them the other settings still apply, and
+.BR pwrctl (1)
+says why this one doesn't. The firmware resets its limit on every profile and
+charger change, so pwrd applies the cap again one to two seconds later.
 .SH INHERITANCE
 Each setting of a profile on a power source comes from the first table that
 sets it. The closer source wins, and for the same source the profile's own
@@ -173,6 +189,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
+max_temp = "firmware"
 
 [profiles.low-power]
 governor = "powersave"

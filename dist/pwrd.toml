@@ -1,7 +1,7 @@
 # /etc/pwrd/pwrd.toml: pwrd's configuration. See pwrd.toml(5).
 #
 # As installed, this matches power-profiles-daemon's amd_pstate mapping, with
-# no frequency cap. pwrd refuses to start without this file. Edit it with
+# no cap. pwrd refuses to start without this file. Edit it with
 # "pwrctl config edit", which validates it and keeps your comments, and check
 # the result with "pwrctl config resolve".
 
@@ -16,7 +16,7 @@ battery_aware = true
 remember_profile = true
 
 # The CPU settings applied while the firmware runs a profile come from tables:
-#   [profiles.default]   every profile; must set all five settings
+#   [profiles.default]   every profile; must set every setting
 #   [profiles.<profile>] low-power, balanced, performance, max-power or custom
 # each with source sub-tables:
 #   .battery             on battery (a refused USB-C charger is battery)
@@ -31,6 +31,8 @@ remember_profile = true
 #   boost     true or false
 #   min_freq  "lowest" (cpuinfo_min_freq) or "lowest_nonlinear"
 #   max_freq  "max" (cpuinfo_max_freq) or a cap in kHz, such as 4500000
+#   max_temp  "firmware" (the firmware's own limit) or a lower CPU temperature
+#             cap in °C, such as 65; needs the ryzen_smu module
 #
 # A setting comes from the first table that sets it: the closer source first
 # (charger.usb-c, then charger, then no source), and for the same source the
@@ -44,6 +46,7 @@ epp = "performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
+max_temp = "firmware"
 
 [profiles.low-power]
 governor = "powersave"

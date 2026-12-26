@@ -16,6 +16,7 @@
     boost     b
     min_freq  s  "lowest" or "lowest_nonlinear"
     max_freq  s  "max" or a frequency in kHz, as a decimal string
+    max_temp  s  "firmware" (its own limit) or a CPU temperature cap in °C, as a decimal string
   An override may carry any subset of the keys. Unknown keys are rejected.
 
   Errors:

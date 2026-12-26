@@ -55,6 +55,7 @@ func refResolve(user map[TableKey]CPUPatch, p Profile, s Source) Resolved {
 	r.CPU.Boost, r.Origins.Boost = refPick(user, p, s, func(p CPUPatch) *bool { return p.Boost })
 	r.CPU.MinFreq, r.Origins.MinFreq = refPick(user, p, s, func(p CPUPatch) *MinFreq { return p.MinFreq })
 	r.CPU.MaxFreq, r.Origins.MaxFreq = refPick(user, p, s, func(p CPUPatch) *MaxFreq { return p.MaxFreq })
+	r.CPU.MaxTemp, r.Origins.MaxTemp = refPick(user, p, s, func(p CPUPatch) *MaxTemp { return p.MaxTemp })
 	return r
 }
 
@@ -81,7 +82,7 @@ func TestResolutionMatchesReference(t *testing.T) {
 		c, err := NewConfig(batteryAware, false, tables)
 
 		def := tables[TableKey{}]
-		wantErr := def.Governor == nil || def.EPP == nil || def.Boost == nil || def.MinFreq == nil || def.MaxFreq == nil
+		wantErr := def.Governor == nil || def.EPP == nil || def.Boost == nil || def.MinFreq == nil || def.MaxFreq == nil || def.MaxTemp == nil
 		for k := range tables {
 			wantErr = wantErr || !refReachable(k)
 		}

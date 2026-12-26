@@ -29,8 +29,8 @@ commands:
   set <profile>              select low-power, balanced, performance, max-power or custom
   override                   show the override
   override <key=value>...    set temporary CPU settings (governor, epp, boost,
-                             min_freq, max_freq) until the next profile or
-                             power source change
+                             min_freq, max_freq, max_temp) until the next
+                             profile or power source change
   override clear             remove them
   config                     print the config
   config resolve             print the CPU settings of each profile on each
@@ -268,7 +268,7 @@ func causeText(c map[string]dbus.Variant) string {
 
 func formatSettings(d map[string]dbus.Variant) string {
 	var parts []string
-	for _, k := range []string{"governor", "epp", "boost", "min_freq", "max_freq"} {
+	for _, k := range []string{"governor", "epp", "boost", "min_freq", "max_freq", "max_temp"} {
 		if v, ok := d[k]; ok {
 			parts = append(parts, fmt.Sprintf("%s=%v", k, v.Value()))
 		}

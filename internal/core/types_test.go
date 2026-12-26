@@ -104,8 +104,8 @@ func TestPatchApply(t *testing.T) {
 }
 
 func TestSettingsText(t *testing.T) {
-	s := CPUSettings{Governor: Powersave, EPP: EPPPower, Boost: false, MinFreq: MinLowest}
-	if got, want := s.String(), "governor=powersave epp=power boost=false min_freq=lowest max_freq=max"; got != want {
+	s := CPUSettings{Governor: Powersave, EPP: EPPPower, Boost: false, MinFreq: MinLowest, MaxTemp: celsius(t, 65)}
+	if got, want := s.String(), "governor=powersave epp=power boost=false min_freq=lowest max_freq=max max_temp=65"; got != want {
 		t.Errorf("String = %q, want %q", got, want)
 	}
 	if got, err := s.Patch().Apply(CPUSettings{}); err != nil || got != s {

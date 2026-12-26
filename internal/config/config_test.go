@@ -20,7 +20,7 @@ func cells(name string, c core.Config) string {
 	for _, s := range core.Sources {
 		for _, p := range s.Available() {
 			x := c.CPU(p, s)
-			fmt.Fprintf(&b, "%s %s %s: %s %s %t %s %s\n", name, p, s, x.Governor, x.EPP, x.Boost, x.MinFreq, x.MaxFreq)
+			fmt.Fprintf(&b, "%s %s %s: %s %s %t %s %s %s\n", name, p, s, x.Governor, x.EPP, x.Boost, x.MinFreq, x.MaxFreq, x.MaxTemp)
 		}
 	}
 	return b.String()
@@ -46,6 +46,7 @@ epp = "balance_performance"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = "max"
+max_temp = "firmware"
 `
 
 // The shipped file matches ppd's amd_pstate mapping. The golden file was
@@ -79,6 +80,7 @@ max_freq = "max"
 boost = false
 [profiles.balanced.charger]
 boost = false
+max_temp = "firmware"
 [profiles.default.charger]
 min_freq = "lowest"
 [profiles.balanced]
@@ -89,6 +91,7 @@ epp = "power"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = 3000000
+max_temp = 80
 [profiles.low-power.battery]
 [profiles.performance]
 `
@@ -103,6 +106,7 @@ epp = "power"
 boost = true
 min_freq = "lowest_nonlinear"
 max_freq = 3000000
+max_temp = 80
 
 [profiles.default.charger]
 min_freq = "lowest"
@@ -112,6 +116,7 @@ max_freq = 4500000
 
 [profiles.balanced.charger]
 boost = false
+max_temp = "firmware"
 
 [profiles.balanced.charger.usb-c]
 epp = "balance_power"
@@ -160,8 +165,8 @@ func TestParseErrors(t *testing.T) {
 		"future version, new key":   {"version = 2\nnew = 1\n", "only version 1"},
 		"no battery_aware":          {"version = 1\nremember_profile = true\n", "battery_aware: missing"},
 		"no remember_profile":       {"version = 1\nbattery_aware = true\n", "remember_profile: missing"},
-		"no default":                {flags, "default: governor, epp, boost, min_freq, max_freq missing"},
-		"incomplete default":        {flags + "[profiles.default]\nboost = true\n", "default: governor, epp, min_freq, max_freq missing"},
+		"no default":                {flags, "default: governor, epp, boost, min_freq, max_freq, max_temp missing"},
+		"incomplete default":        {flags + "[profiles.default]\nboost = true\n", "default: governor, epp, min_freq, max_freq, max_temp missing"},
 		"unknown key":               {head + "batery_aware = true\n", "batery_aware"},
 		"unknown profile":           {head + "[profiles.quiet]\nboost = true\n", "profiles.quiet: unknown platform profile"},
 		"bad epp":                   {head + "[profiles.low-power]\nepp = \"fast\"\n", "profiles.low-power: unknown epp"},
@@ -169,6 +174,10 @@ func TestParseErrors(t *testing.T) {
 		"bad max":                   {head + "[profiles.low-power]\nmax_freq = \"4GHz\"\n", "max_freq"},
 		"negative max":              {head + "[profiles.low-power]\nmax_freq = -1\n", "out of range"},
 		"float max":                 {head + "[profiles.low-power]\nmax_freq = 4.5\n", "integer"},
+		"bad temp":                  {head + "[profiles.low-power]\nmax_temp = \"max\"\n", `max_temp "max": want "firmware" or an integer in °C`},
+		"temp typo":                 {head + "[profiles.low-power]\nmax_temp = 6\n", "at least 50"},
+		"negative temp":             {head + "[profiles.low-power]\nmax_temp = -65\n", "out of range"},
+		"float temp":                {head + "[profiles.low-power]\nmax_temp = 65.5\n", "integer"},
 		"unreachable":               {head + "[profiles.performance.battery]\nboost = false\n", "performance.battery: the firmware never runs"},
 		"refused source table":      {head + "[profiles.balanced.usb-c-refused]\nboost = false\n", "usb-c-refused"},
 		"flat usb-c table":          {head + "[profiles.balanced.usb-c]\nboost = false\n", "profiles.balanced.usb-c"},
@@ -193,7 +202,7 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestFormatResolved(t *testing.T) {
-	text := head + "[profiles.default.charger]\nmax_freq = 4000000\n[profiles.balanced.battery]\nepp = \"power\"\n[profiles.custom]\ngovernor = \"performance\"\nepp = \"performance\"\n"
+	text := head + "[profiles.default.charger]\nmax_freq = 4000000\n[profiles.balanced.battery]\nepp = \"power\"\nmax_temp = 65\n[profiles.custom]\ngovernor = \"performance\"\nepp = \"performance\"\n"
 	got := string(FormatResolved(mustParse(t, []byte(text))))
 	for _, want := range []string{
 		`[balanced.battery]
@@ -202,6 +211,7 @@ epp = "power"                  # from balanced.battery
 boost = true                   # from default
 min_freq = "lowest_nonlinear"  # from default
 max_freq = "max"               # from default
+max_temp = 65                  # from balanced.battery
 `,
 		"[custom.charger.slim-tip]\ngovernor = \"performance\"       # from custom\n",
 		"[low-power.charger.usb-c]\ngovernor = \"powersave\"         # from default\nepp = \"balance_performance\"    # from default\nboost = true                   # from default\nmin_freq = \"lowest_nonlinear\"  # from default\nmax_freq = 4000000             # from default.charger\n",
@@ -233,6 +243,10 @@ var (
 		}
 		return core.MaxHardware
 	})
+	genMaxTemp = rapid.Custom(func(t *rapid.T) core.MaxTemp {
+		m, _ := core.MaxCelsius(rapid.Uint32().Draw(t, "celsius")) // too low: the firmware's
+		return m
+	})
 )
 
 // genPatch draws a patch; complete patches set every setting, as the
@@ -254,6 +268,9 @@ func genPatch(t *rapid.T, complete bool) core.CPUPatch {
 	}
 	if set("setMax") {
 		p.MaxFreq = new(genMaxFreq.Draw(t, "max"))
+	}
+	if set("setTemp") {
+		p.MaxTemp = new(genMaxTemp.Draw(t, "temp"))
 	}
 	return p
 }

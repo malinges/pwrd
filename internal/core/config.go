@@ -13,7 +13,7 @@ import (
 
 // Origins holds the table each CPU setting comes from.
 type Origins struct {
-	Governor, EPP, Boost, MinFreq, MaxFreq TableKey
+	Governor, EPP, Boost, MinFreq, MaxFreq, MaxTemp TableKey
 }
 
 // Resolved is a cell's CPU settings, with where each one comes from.
@@ -120,6 +120,7 @@ func resolve(tables map[TableKey]CPUPatch, chain []TableKey) Resolved {
 	r.CPU.Boost, r.Origins.Boost = pick(tables, chain, func(p CPUPatch) *bool { return p.Boost })
 	r.CPU.MinFreq, r.Origins.MinFreq = pick(tables, chain, func(p CPUPatch) *MinFreq { return p.MinFreq })
 	r.CPU.MaxFreq, r.Origins.MaxFreq = pick(tables, chain, func(p CPUPatch) *MaxFreq { return p.MaxFreq })
+	r.CPU.MaxTemp, r.Origins.MaxTemp = pick(tables, chain, func(p CPUPatch) *MaxTemp { return p.MaxTemp })
 	return r
 }
 
