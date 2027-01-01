@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,6 +77,7 @@ func TestDegradedMessages(t *testing.T) {
 type notifications struct {
 	shown  chan shown
 	lastID uint32
+	refuse atomic.Bool // fail every call
 }
 
 type shown struct {
@@ -83,6 +86,9 @@ type shown struct {
 }
 
 func (n *notifications) Notify(_ string, replaces uint32, _, summary, _ string, _ []string, _ map[string]dbus.Variant, _ int32) (uint32, *dbus.Error) {
+	if n.refuse.Load() {
+		return 0, dbus.MakeFailedError(errors.New("refused"))
+	}
 	n.shown <- shown{summary, replaces}
 	if replaces != 0 {
 		return replaces, nil
@@ -140,7 +146,7 @@ func expectShown(t *testing.T, got <-chan shown, want shown) {
 func TestAlerterAcrossRestart(t *testing.T) {
 	var shown []string
 	var stderr strings.Builder
-	update := alerter(func(n note) error { shown = append(shown, n.Summary); return nil }, &stderr)
+	update := alerter(func(n note) { shown = append(shown, n.Summary) }, &stderr)
 	refused := props(true, "ec", "ok")
 	update(refused, nil)
 	update(nil, apiclient.ErrNotRunning)
@@ -171,4 +177,48 @@ func TestRun(t *testing.T) {
 	reading.Reason = engine.ReasonReadError
 	rig.Power.Set(reading)
 	expectShown(t, got, shown{"Charger detection degraded", 2})
+}
+
+// An alert that can't be shown ends pwrd-notify with an error, so that systemd
+// restarts it, and the new one shows it.
+func TestRunShowFails(t *testing.T) {
+	const name = "org.freedesktop.Notifications"
+	for what, refuse := range map[string]bool{"service missing": false, "service refuses": true} {
+		t.Run(what, func(t *testing.T) {
+			addr, rig := apitest.Start(t)
+			reading := enginetest.EC(core.SlimTip)
+			reading.Detection, reading.Reason = engine.DetectFallback, engine.ReasonDSDTChanged
+			rig.Power.Set(reading)
+
+			session, system := bustest.Connect(t, addr), bustest.Connect(t, addr)
+			n := &notifications{shown: make(chan shown, 10)}
+			serve := func() {
+				if err := session.Export(n, "/org/freedesktop/Notifications", name); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := session.RequestName(name, dbus.NameFlagDoNotQueue); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if refuse {
+				n.refuse.Store(true)
+				serve()
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := run(ctx, system, session, io.Discard); err == nil || ctx.Err() != nil {
+				t.Fatalf("run = %v, want the failure to show", err)
+			}
+
+			n.refuse.Store(false)
+			serve()
+			done := make(chan error, 1)
+			go func() { done <- run(ctx, system, session, io.Discard) }()
+			expectShown(t, n.shown, shown{"Charger detection degraded", 0})
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("run, stopped = %v", err)
+			}
+		})
+	}
 }

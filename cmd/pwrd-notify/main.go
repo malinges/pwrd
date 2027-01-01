@@ -51,9 +51,21 @@ func connectAndRun(ctx context.Context) error {
 }
 
 // run shows a desktop notification each time one of the alerts starts to
-// hold, until ctx is done.
+// hold, until ctx is done or one can't be shown. Starting again is the retry:
+// it shows every alert that still holds.
 func run(ctx context.Context, system, session *dbus.Conn, stderr io.Writer) error {
-	return apiclient.New(system).Watch(ctx, alerter(newDesktopNotifier(session).show, stderr))
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var showErr error
+	notifier := newDesktopNotifier(session)
+	show := func(n note) {
+		if err := notifier.show(n); err != nil {
+			showErr = errors.Join(showErr, fmt.Errorf("show %q: %w", n.Summary, err))
+			stop()
+		}
+	}
+	err := apiclient.New(system).Watch(ctx, alerter(show, stderr))
+	return errors.Join(showErr, err)
 }
 
 // note is one desktop notification.
@@ -107,7 +119,7 @@ func (s alertState) update(props map[string]dbus.Variant) ([]note, alertState) {
 // alerter returns the update function for Watch: it shows the alerts'
 // notifications as they change. The state survives pwrd restarts, so a
 // restart doesn't notify twice for the same condition.
-func alerter(show func(note) error, stderr io.Writer) func(map[string]dbus.Variant, error) {
+func alerter(show func(note), stderr io.Writer) func(map[string]dbus.Variant, error) {
 	var state alertState
 	return func(props map[string]dbus.Variant, err error) {
 		if err != nil {
@@ -119,9 +131,7 @@ func alerter(show func(note) error, stderr io.Writer) func(map[string]dbus.Varia
 		var notes []note
 		notes, state = state.update(props)
 		for _, n := range notes {
-			if err := show(n); err != nil {
-				fmt.Fprintln(stderr, "pwrd-notify: notification:", err)
-			}
+			show(n)
 		}
 	}
 }

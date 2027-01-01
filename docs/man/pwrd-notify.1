@@ -29,7 +29,9 @@ systemctl \-\-user enable \-\-now pwrd-notify.service
 .EE
 .SH EXIT STATUS
 0 when stopped by SIGINT or SIGTERM, 1 on failure (no system or session bus,
-or the connection to the system bus lost), 2 on a usage error.
+the connection to the system bus lost, or a notification that couldn't be
+shown), 2 on a usage error. On failure the service starts again after 5
+seconds, and shows what still holds.
 .SH SEE ALSO
 .BR pwrctl (1),
 .BR pwrd (8)
