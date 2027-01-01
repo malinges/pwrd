@@ -193,13 +193,14 @@ func (c client) status() error {
 	return nil
 }
 
-// writeStatus renders pwrd's properties for people.
+// writeStatus renders pwrd's properties for people, from the power source to
+// what follows from it.
 func writeStatus(w io.Writer, props map[string]dbus.Variant) {
 	s := func(k string) string { return apiclient.Prop[string](props, k) }
+	fmt.Fprintf(w, "source:    %s (detected by %s)\n", sourceText(props), detectionText(props))
+	fmt.Fprintf(w, "available: %s\n", strings.Join(apiclient.Prop[[]string](props, "AvailableProfiles"), ", "))
 	fmt.Fprintf(w, "profile:   %s (selected %s %s)\n", s("PlatformProfile"), s("SelectedProfile"),
 		causeText(apiclient.Prop[map[string]dbus.Variant](props, "SelectionCause")))
-	fmt.Fprintf(w, "available: %s\n", strings.Join(apiclient.Prop[[]string](props, "AvailableProfiles"), ", "))
-	fmt.Fprintf(w, "source:    %s (detected by %s)\n", sourceText(props), detectionText(props))
 	fmt.Fprintf(w, "cpu:       %s\n", cpuText(props))
 	if o, ok := overrideText(props); ok {
 		fmt.Fprintf(w, "override:  %s\n", o)

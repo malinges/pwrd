@@ -43,14 +43,57 @@ func TestStatusIsSafe(t *testing.T) {
 	}
 }
 
+// Status goes from the power source to what follows from it: the profiles it
+// allows, the one running, and its CPU settings. The rest shows only if set.
+func TestWriteStatus(t *testing.T) {
+	type dict = map[string]dbus.Variant
+	props := dict{
+		"PowerSource":          dbus.MakeVariant("slim-tip"),
+		"AdapterWatts":         dbus.MakeVariant(uint32(245)),
+		"PowerSourceDetection": dbus.MakeVariant("ec"),
+		"AvailableProfiles":    dbus.MakeVariant([]string{"balanced", "performance"}),
+		"PlatformProfile":      dbus.MakeVariant("performance"),
+		"SelectedProfile":      dbus.MakeVariant("balanced"),
+		"SelectionCause":       dbus.MakeVariant(dict{"Kind": dbus.MakeVariant("external")}),
+		"Cpu":                  dbus.MakeVariant(dict{"epp": dbus.MakeVariant("performance"), "max_temp": dbus.MakeVariant("68")}),
+	}
+	want := `source:    slim-tip, 245 W (detected by ec)
+available: balanced, performance
+profile:   performance (selected balanced by Fn+Q or another program)
+cpu:       epp=performance max_temp=68
+`
+	check := func(name string) {
+		t.Helper()
+		var out strings.Builder
+		writeStatus(&out, props)
+		if out.String() != want {
+			t.Errorf("%s:\n%swant:\n%s", name, &out, want)
+		}
+	}
+	check("nothing set")
+
+	hold := func(app string) dict {
+		return dict{"Profile": dbus.MakeVariant("performance"), "ApplicationId": dbus.MakeVariant(app), "Reason": dbus.MakeVariant("play")}
+	}
+	props["Override"] = dbus.MakeVariant(dict{"boost": dbus.MakeVariant(false)})
+	props["Holds"] = dbus.MakeVariant([]dict{hold("game"), hold("other")})
+	props["LastError"] = dbus.MakeVariant("EIO")
+	want += `override:  boost=false (suspended)
+hold:      performance by game (play)
+hold:      performance by other (play)
+error:     EIO
+`
+	check("everything set")
+}
+
 // An older pwrd lacks properties: status still shows the others.
 func TestStatusOfOlderPwrd(t *testing.T) {
 	var out strings.Builder
 	writeStatus(&out, map[string]dbus.Variant{
 		"PlatformProfile": dbus.MakeVariant("balanced"), "SelectedProfile": dbus.MakeVariant("custom"),
 	})
-	if want := "profile:   balanced (selected custom by an unknown cause)\n"; !strings.HasPrefix(out.String(), want) {
-		t.Errorf("status:\n%swant first %q", &out, want)
+	if want := "profile:   balanced (selected custom by an unknown cause)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("status:\n%swant %q", &out, want)
 	}
 }
 
