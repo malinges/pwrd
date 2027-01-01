@@ -68,9 +68,12 @@ type Engine struct {
 	// tempUnmanaged says why the temperature cap isn't applied; nil when it
 	// is, or when there is none.
 	tempUnmanaged error
-	lastErr       error
-	retry         time.Duration
-	retryTimer    *time.Timer
+	// readErr is the last read's failure. Only a successful read clears it: a
+	// command can still apply, but on an old reading.
+	readErr    error
+	lastErr    error
+	retry      time.Duration
+	retryTimer *time.Timer
 	// observeTimer fires when the core asked to observe again.
 	observeTimer *time.Timer
 	// released collects holds removed since the last publish.
@@ -147,6 +150,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	// The first reading must succeed before there is a state to serve.
 	for {
 		obs, pw, err := e.read()
+		e.readErr = err
 		if err == nil {
 			e.s = core.Start(e.config, e.opts.Memory, obs)
 			e.settle(pw)
@@ -228,6 +232,7 @@ func (e *Engine) settle(pw PowerReading) {
 // reconcile reads every input, folds it into the state and applies.
 func (e *Engine) reconcile() {
 	obs, pw, err := e.read()
+	e.readErr = err
 	if err != nil {
 		e.fail(err)
 		e.publish()
@@ -301,9 +306,12 @@ func (e *Engine) apply() error {
 	}
 
 	err = errors.Join(errs...)
-	if err != nil {
-		e.fail(err)
-	} else {
+	switch {
+	case err != nil:
+		e.fail(errors.Join(e.readErr, err))
+	case e.readErr != nil:
+		e.lastErr = e.readErr // its retry is still due
+	default:
 		e.succeed()
 	}
 	e.publish()

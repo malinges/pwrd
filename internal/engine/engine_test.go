@@ -489,6 +489,51 @@ func TestMemorySaveIsRetried(t *testing.T) {
 	})
 }
 
+// A command that applies cleanly doesn't hide a failed read, nor put off its
+// retry: pwrd still runs on an old reading.
+func TestCommandKeepsReadFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+		r.Start()
+		wantErr := func(when string, want ...string) {
+			t.Helper()
+			got := status(t, r).LastError
+			if len(want) == 0 && got != "" {
+				t.Errorf("%s: LastError = %q", when, got)
+			}
+			for _, w := range want {
+				if !strings.Contains(got, w) {
+					t.Errorf("%s: LastError = %q, want %q in it", when, got, w)
+				}
+			}
+		}
+		r.Power.SetErr(errors.New("EIO"))
+		r.Power.Fire()
+		wantErr("read failed", "EIO")
+		if err := r.Engine.SetOverride(ctx, core.CPUPatch{Boost: new(false)}); err != nil {
+			t.Errorf("SetOverride = %v, but it was applied", err)
+		}
+		wantErr("after a clean command", "EIO")
+		reads := r.Power.Reads()
+		time.Sleep(engine.RetryMin)
+		synctest.Wait()
+		if got := r.Power.Reads() - reads; got != 1 {
+			t.Errorf("%d reads within the first retry delay, want 1", got)
+		}
+
+		r.CPU.SetErr(errors.New("EBUSY"))
+		if err := r.Engine.ClearOverride(ctx); !errors.Is(err, engine.ErrNotApplied) || strings.Contains(err.Error(), "EIO") {
+			t.Errorf("ClearOverride = %v, want its own failure only", err)
+		}
+		wantErr("both failing", "EIO", "EBUSY")
+
+		r.CPU.SetErr(nil)
+		r.Power.SetErr(nil)
+		time.Sleep(engine.Resync)
+		wantErr("healed")
+	})
+}
+
 // The backoff is capped at the resync period, and starts over after a success.
 func TestBackoffCapAndReset(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
