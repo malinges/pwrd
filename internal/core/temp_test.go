@@ -35,7 +35,7 @@ func TestTempLimit(t *testing.T) {
 	// Each step has someone write the limit, or not, then applies the cap.
 	type step struct {
 		name     string
-		firmware uint32 // rewritten by the firmware; 0: not
+		firmware uint32 // the firmware's, on a mode change; 0: none
 		other    uint32 // written by another program; 0: not
 		cap      MaxTemp
 		want     uint32
@@ -73,17 +73,19 @@ func TestTempLimit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var l TempLimit
 			var limit uint32
+			mode := Balanced
 			for _, s := range steps {
 				if s.firmware != 0 {
-					limit, l = s.firmware, TempLimit{}
+					limit = s.firmware
+					mode = Balanced + Performance - mode // the other one
 				}
 				if s.other != 0 {
 					limit = s.other
 				}
-				l = l.Observe(limit)
+				l = l.Observe(mode, limit)
 				if target := l.Target(s.cap); target != limit {
 					limit = target
-					l = l.Written(target)
+					l = l.Try(target).Observe(mode, target)
 				}
 				if limit != s.want {
 					t.Fatalf("%s: limit %d, want %d (%+v)", s.name, limit, s.want, l)
@@ -97,17 +99,40 @@ func TestTempLimit(t *testing.T) {
 // of the firmware's limit is what the firmware last set.
 type tempMachine struct {
 	l        TempLimit
+	mode     Profile
 	limit    uint32 // in the hardware
-	firmware uint32
+	firmware uint32 // the firmware's for mode
+	limits   map[Profile]uint32
 }
 
-func (m *tempMachine) Check(*rapid.T) {}
+// Check is what the shell relies on to skip the hardware without a cap.
+func (m *tempMachine) Check(t *rapid.T) {
+	if m.limit < m.firmware && !m.l.Lowered() {
+		t.Fatalf("not Lowered with %d in place over the firmware's %d: %+v", m.limit, m.firmware, m.l)
+	}
+}
 
-// Firmware rewrites the limit, as on a mode change, maybe to the very value
-// pwrd wrote; the shell then starts over.
-func (m *tempMachine) Firmware(t *rapid.T) {
+// ChangeMode has the firmware set its limit for another mode, maybe the very
+// value pwrd wrote. The shell only sees it at the next Apply, maybe after
+// more mode changes.
+func (m *tempMachine) ChangeMode(t *rapid.T) {
+	m.mode = genProfile.Filter(func(p Profile) bool { return p != m.mode }).Draw(t, "mode")
+	m.firmware = m.limits[m.mode]
+	m.limit = m.firmware
+}
+
+// Rewrite has the firmware set its limit again in the same mode, as on a
+// charger change.
+func (m *tempMachine) Rewrite(*rapid.T) { m.limit = m.firmware }
+
+// ChangeLimit has the firmware's limit change within a mode. Changing to the cap in
+// place isn't told from pwrd's own write, which is accepted.
+func (m *tempMachine) ChangeLimit(t *rapid.T) {
 	c := rapid.Uint32Range(minMaxTemp, 105).Draw(t, "limit")
-	m.limit, m.firmware, m.l = c, c, TempLimit{}
+	if c == m.l.inPlace || c == m.l.trying {
+		t.Skip("taken for pwrd's own")
+	}
+	m.limit, m.firmware, m.limits[m.mode] = c, c, c
 }
 
 func (m *tempMachine) Apply(t *rapid.T) {
@@ -115,7 +140,7 @@ func (m *tempMachine) Apply(t *rapid.T) {
 	if rapid.Bool().Draw(t, "capped") {
 		limit = MaxTemp{rapid.Uint32Range(minMaxTemp, 110).Draw(t, "cap")}
 	}
-	m.l = m.l.Observe(m.limit)
+	m.l = m.l.Observe(m.mode, m.limit)
 	target := m.l.Target(limit)
 	want := m.firmware
 	if c, ok := limit.Celsius(); ok {
@@ -124,22 +149,32 @@ func (m *tempMachine) Apply(t *rapid.T) {
 	if target != want {
 		t.Fatalf("target %d for cap %s over the firmware's %d, want %d", target, limit, m.firmware, want)
 	}
-	if target != m.limit && rapid.Bool().Draw(t, "writeSucceeds") {
-		m.limit = target
-		m.l = m.l.Written(target)
-	}
 	if m.l.Lowered() != (m.limit < m.firmware) {
-		t.Fatalf("Lowered = %v with %d in place over the firmware's %d", m.l.Lowered(), m.limit, m.firmware)
+		t.Fatalf("Lowered = %v with %d read over the firmware's %d", m.l.Lowered(), m.limit, m.firmware)
 	}
-	if again := m.l.Observe(m.limit); again != m.l || again.Target(limit) != target {
-		t.Fatalf("not stable: %+v -> %+v", m.l, again)
+	if target == m.limit {
+		return
+	}
+	m.l = m.l.Try(target)
+	switch rapid.SampledFrom([]string{"works", "fails", "takes effect but fails"}).Draw(t, "write") {
+	case "works":
+		m.limit = target
+		m.l = m.l.Observe(m.mode, target)
+	case "takes effect but fails":
+		m.limit = target
 	}
 }
 
 // The limit is never above the firmware's, and comes back to it without a
-// cap, whatever the order of caps, firmware resets and failed writes.
+// cap, whatever the order of caps, firmware rewrites and failed writes.
 func TestTempLimitMachine(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		t.Repeat(rapid.StateMachineActions(&tempMachine{limit: 100, firmware: 100}))
+		m := &tempMachine{mode: Balanced, limits: map[Profile]uint32{}}
+		for _, p := range Profiles {
+			m.limits[p] = rapid.Uint32Range(minMaxTemp, 105).Draw(t, "limit")
+		}
+		m.firmware = m.limits[m.mode]
+		m.limit = m.firmware
+		t.Repeat(rapid.StateMachineActions(m))
 	})
 }

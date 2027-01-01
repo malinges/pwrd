@@ -192,7 +192,9 @@ type Temp struct {
 	limit    uint32
 	readErr  error
 	writeErr error
-	reads    int
+	// unconfirmed makes writes take effect before they fail with writeErr.
+	unconfirmed bool
+	reads       int
 }
 
 func (l *Temp) Read() (uint32, error) {
@@ -205,11 +207,10 @@ func (l *Temp) Read() (uint32, error) {
 func (l *Temp) Write(celsius uint32) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.writeErr != nil {
-		return l.writeErr
+	if l.writeErr == nil || l.unconfirmed {
+		l.limit = celsius
 	}
-	l.limit = celsius
-	return nil
+	return l.writeErr
 }
 
 // Set replaces the limit, as the firmware or another program would.
@@ -229,7 +230,15 @@ func (l *Temp) Get() uint32 {
 // SetErrs makes reads and writes fail (nil to stop).
 func (l *Temp) SetErrs(read, write error) {
 	l.mu.Lock()
-	l.readErr, l.writeErr = read, write
+	l.readErr, l.writeErr, l.unconfirmed = read, write, false
+	l.mu.Unlock()
+}
+
+// SetUnconfirmed makes writes take effect but fail with err, as when reading
+// the limit back fails, until the next SetErrs.
+func (l *Temp) SetUnconfirmed(err error) {
+	l.mu.Lock()
+	l.writeErr, l.unconfirmed = err, true
 	l.mu.Unlock()
 }
 

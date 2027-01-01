@@ -293,7 +293,7 @@ func (e *Engine) apply() error {
 			e.logCPU(d.CPU, changes)
 		}
 	}
-	if err := e.applyTemp(d.CPU.MaxTemp); err != nil {
+	if err := e.applyTemp(d.Running, d.CPU.MaxTemp); err != nil {
 		errs = append(errs, fmt.Errorf("apply max_temp: %w", err))
 	}
 
@@ -321,9 +321,8 @@ func (e *Engine) apply() error {
 // applyTemp puts the lower of the cap and the firmware's temperature limit in
 // place. It leaves the limit alone while the firmware is rewriting it, and
 // when there is neither a cap nor a limit to restore.
-func (e *Engine) applyTemp(maxTemp core.MaxTemp) error {
+func (e *Engine) applyTemp(mode core.Profile, maxTemp core.MaxTemp) error {
 	if !e.s.FirmwareSettled() {
-		e.temp = core.TempLimit{}
 		return nil
 	}
 	if maxTemp == core.MaxTempDefault && !e.temp.Lowered() {
@@ -337,15 +336,16 @@ func (e *Engine) applyTemp(maxTemp core.MaxTemp) error {
 	if err != nil {
 		return err
 	}
-	e.temp = e.temp.Observe(limit)
+	e.temp = e.temp.Observe(mode, limit)
 	target := e.temp.Target(maxTemp)
 	if target == limit {
 		return nil
 	}
+	e.temp = e.temp.Try(target)
 	if err := e.opts.Temp.Write(target); err != nil {
 		return err
 	}
-	e.temp = e.temp.Written(target)
+	e.temp = e.temp.Observe(mode, target) // Write has seen it in place
 	e.log.Info("CPU temperature limit written", "celsius", target, "from", limit, "max_temp", maxTemp)
 	return nil
 }

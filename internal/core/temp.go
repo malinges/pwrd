@@ -49,23 +49,27 @@ func ParseMaxTemp(s string) (MaxTemp, error) {
 
 // TempLimit tells the firmware's CPU temperature limit from the cap pwrd
 // writes over it, since the hardware holds only one value. It is a value,
-// like State. The zero value knows neither: start from it again whenever the
-// firmware has rewritten the limit, since that may be to the very value pwrd
-// wrote.
+// like State; the zero value knows neither.
 type TempLimit struct {
+	// mode is the mode the firmware's limit was learned in.
+	mode Profile
 	// firmware is the limit to stay under, and to restore without a cap.
 	firmware uint32
-	// written is pwrd's last write.
-	written uint32
+	// inPlace is the limit last seen in place, and trying the one pwrd last
+	// set out to write. They differ until a read tells whether it took effect.
+	inPlace, trying uint32
 }
 
-// Observe folds in the limit as read. Any value but pwrd's last write is
+// Observe folds in the limit as read while the firmware runs mode. In another
+// mode than before, it is the firmware's: every mode has its own limit, which
+// may be the very value pwrd wrote. In the same mode, any value but pwrd's is
 // taken for the firmware's, even if another program wrote it.
-func (l TempLimit) Observe(celsius uint32) TempLimit {
-	if celsius == l.written {
-		return l
+func (l TempLimit) Observe(mode Profile, celsius uint32) TempLimit {
+	if mode != l.mode || celsius != l.inPlace && celsius != l.trying {
+		return TempLimit{mode: mode, firmware: celsius, inPlace: celsius, trying: celsius}
 	}
-	return TempLimit{firmware: celsius}
+	l.inPlace, l.trying = celsius, celsius
+	return l
 }
 
 // Target is the limit to have in place for the cap m: never above the
@@ -77,12 +81,13 @@ func (l TempLimit) Target(m MaxTemp) uint32 {
 	return l.firmware
 }
 
-// Written records that the shell wrote celsius.
-func (l TempLimit) Written(celsius uint32) TempLimit {
-	l.written = celsius
+// Try records that the shell is about to write celsius. Call it before the
+// write, which can take effect and still fail.
+func (l TempLimit) Try(celsius uint32) TempLimit {
+	l.trying = celsius
 	return l
 }
 
-// Lowered reports whether pwrd's last write is below the firmware's limit,
-// which must then be restored once there is no cap.
-func (l TempLimit) Lowered() bool { return l.written != 0 && l.written < l.firmware }
+// Lowered reports whether pwrd's cap is in place, or may be: the firmware's
+// limit must then be restored once there is no cap.
+func (l TempLimit) Lowered() bool { return min(l.inPlace, l.trying) < l.firmware }

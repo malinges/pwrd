@@ -181,6 +181,63 @@ func TestMaxTempWriteRefused(t *testing.T) {
 	})
 }
 
+// A cap that took effect is restored once removed, even if its write failed.
+func TestMaxTempWriteUnconfirmed(t *testing.T) {
+	for name, retried := range map[string]bool{"removed after the retry": true, "removed before": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
+				r.Start()
+				r.Temp.SetUnconfirmed(errors.New("not read back"))
+				if err := setConfig(t, r, capConfig); !errors.Is(err, engine.ErrNotApplied) {
+					t.Errorf("ReplaceConfig = %v, want ErrNotApplied", err)
+				}
+				wantTemp(t, r, "in place all the same", 65)
+				r.Temp.SetErrs(nil, nil)
+				if retried {
+					time.Sleep(engine.RetryMin)
+					if st := status(t, r); st.LastError != "" {
+						t.Errorf("LastError = %q once retried", st.LastError)
+					}
+				}
+				if err := setConfig(t, r, enginetest.ConfigText); err != nil {
+					t.Fatal(err)
+				}
+				wantTemp(t, r, "cap removed", enginetest.FirmwareTemp)
+			})
+		})
+	}
+}
+
+// Whether the firmware rewrites the limit for a charger it refuses isn't
+// known: either way, the cap holds and is restored once removed.
+func TestMaxTempRefusedCharger(t *testing.T) {
+	for name, rewrites := range map[string]bool{"rewritten": true, "not rewritten": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t, core.Balanced, core.Battery, core.Memory{})
+				r.Start()
+				if err := setConfig(t, r, capConfig); err != nil {
+					t.Fatal(err)
+				}
+				refused := ec(core.Battery)
+				refused.ChargerRefused = true
+				r.Power.Set(refused)
+				if rewrites {
+					time.Sleep(time.Second)
+					r.Temp.Set(enginetest.FirmwareTemp)
+				}
+				time.Sleep(core.ChargerReset)
+				wantTemp(t, r, "charger refused", 65)
+				if err := setConfig(t, r, enginetest.ConfigText); err != nil {
+					t.Fatal(err)
+				}
+				wantTemp(t, r, "cap removed", enginetest.FirmwareTemp)
+			})
+		})
+	}
+}
+
 func TestMaxTempNotManagedIsNotAFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t, core.Balanced, core.SlimTip, core.Memory{})
