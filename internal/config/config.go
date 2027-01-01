@@ -205,7 +205,8 @@ func Format(c core.Config) []byte {
 
 func writePatch(b *strings.Builder, p core.CPUPatch) {
 	for _, l := range settingLines(p) {
-		b.WriteString(l + "\n")
+		b.WriteString(l)
+		b.WriteString("\n")
 	}
 }
 
